@@ -1,13 +1,13 @@
 // VehicleCommandLaw.h — GCS vehicle commands over MAV_CMD_USER_2 (change add-gcs-vehicle-commands):
-// command decode / whitelist, the per-function interlock decisions, the RC "last change wins"
-// trackers, the capability mask, QB_CAPS, the firmware / hardware version codes and IGN_STATE.
+// command decode / whitelist, the per-function interlock decisions, the capability mask, QB_CAPS,
+// the firmware / hardware version codes and IGN_STATE. The RC side of "last change wins" (the
+// band decoders and the remote button / switch state) moved to include/RcRemoteLaw.h in 1.6.4
+// (change add-rc-channels-remote-buttons); the GCS interlocks below are reused by it.
 //
 // NO Arduino / Constants.h / mavlink dependency: this header is compiled by the native unit
 // tests (test/test_vehicle_cmd_law). MavlinkInterface decodes and acknowledges, VehicleController
 // executes; this file is only the decisions. The literals below MUST match include/Constants.h:
-//   MAVLINK_CMD_PARAM_EPSILON 0.01f, VCMD_PROTOCOL_VERSION 1, VCMD_CAP_* bits,
-//   RC_GEAR_LOW_MIN 880 .. RC_GEAR_REVERSE_MAX 2160, RC_IGNITION_* bands,
-//   RC_FRONT_LIGHT_THRESHOLD 1520.
+//   MAVLINK_CMD_PARAM_EPSILON 0.01f, VCMD_PROTOCOL_VERSION 1, VCMD_CAP_* bits.
 #pragma once
 
 #include <stdint.h>
@@ -178,79 +178,6 @@ inline VehicleCmdOutcome vcmdWasherDecide(int32_t value, bool underMavlink, bool
   if (!ignitionOk) return vcmdRejected(VCMD_REASON_IGNITION_OFF);
   return vcmdAccepted();
 }
-
-// ---- RC channels: absent-aware decode and "last change wins" (design D6) --------------------
-static const int8_t   VCMD_RC_ABSENT       = -128;
-static const uint16_t VCMD_RC_VALID_MIN_US = 880;    // RC_CHANNEL_VALID_MIN_US
-static const uint16_t VCMD_RC_VALID_MAX_US = 2160;   // RC_CHANNEL_VALID_MAX_US
-
-inline bool vcmdRcInBand(uint16_t us) { return us >= VCMD_RC_VALID_MIN_US && us <= VCMD_RC_VALID_MAX_US; }
-
-// Gear: L 880-1306, N 1307-1733, R 1734-2160 → VCMD_GEAR_L / _N / _R; else ABSENT. No H on RC.
-inline int8_t vcmdRcGear(uint16_t us) {
-  if (!vcmdRcInBand(us)) return VCMD_RC_ABSENT;
-  if (us <= 1306) return (int8_t)VCMD_GEAR_L;
-  if (us <= 1733) return (int8_t)VCMD_GEAR_N;
-  return (int8_t)VCMD_GEAR_R;
-}
-
-// Ignition: OFF 880-1200, ACC 1201-1520, ON 1521-2160; else ABSENT.
-inline int8_t vcmdRcIgnition(uint16_t us) {
-  if (!vcmdRcInBand(us)) return VCMD_RC_ABSENT;
-  if (us <= 1200) return (int8_t)VCMD_IGN_OFF;
-  if (us <= 1520) return (int8_t)VCMD_IGN_ACC;
-  return (int8_t)VCMD_IGN_ON;
-}
-
-// On/off switch (light): > 1520 = 1; else 0; out of band = ABSENT.
-inline int8_t vcmdRcSwitch(uint16_t us) {
-  if (!vcmdRcInBand(us)) return VCMD_RC_ABSENT;
-  return (us > 1520) ? 1 : 0;
-}
-
-// One RC function: apply only on a change of the in-band value, or the first value after reset().
-struct RcEdge {
-  bool has = false;
-  int8_t last = 0;
-  bool step(int8_t v) {
-    if (v == VCMD_RC_ABSENT) return false;   // a disappearing channel is not a change
-    if (!has || v != last) {
-      has = true;
-      last = v;
-      return true;
-    }
-    return false;
-  }
-  void reset() { has = false; }
-};
-
-// The three RC functions plus the pending RC gear (design D6, owner decisions D-A, D-E, D-H).
-// The diff lock is not an RC function since 1.5.34 (channel 7 unused): it is set only by the web
-// and the GCS, and a re-sync never touches it.
-struct VcmdRcState {
-  RcEdge gear, ignition, light;
-  bool gearPending = false;
-  int8_t pendingGear = 0;
-
-  // Every loop in which RC is not in control: the next valid frame re-applies everything.
-  void resync() {
-    gear.reset();
-    ignition.reset();
-    light.reset();
-    gearPending = false;
-  }
-  // RC gear: an edge becomes (or replaces) the pending RC gear. Returns true on an edge.
-  bool stepGear(int8_t v) {
-    if (!gear.step(v)) return false;
-    gearPending = true;
-    pendingGear = v;
-    return true;
-  }
-  // The pending RC gear was applied (or the target already equals it).
-  void gearDone() { gearPending = false; }
-  // An accepted GCS gear command supersedes a pending RC gear (last change wins).
-  void onGcsGearAccepted() { gearPending = false; }
-};
 
 // ---- Capabilities, versions, broadcasts ------------------------------------------------------
 // `washer` = the persisted washer fitted switch (runtime; bits 0-5 are fixed at boot).

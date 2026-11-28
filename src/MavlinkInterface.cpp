@@ -1,5 +1,6 @@
 #include "MavlinkInterface.h"
 #include "Debug.h"
+#include "RcRemoteLaw.h"
 
 // MAVLink C library (header-only). ArduPilotMega dialect (superset of common).
 #include <ardupilotmega/mavlink.h>
@@ -52,13 +53,39 @@ static_assert(VCMD_LAW_CAP_GEARS_RNL == VCMD_CAP_GEARS_RNL && VCMD_LAW_CAP_GEAR_
               VCMD_LAW_CAP_LOCK == VCMD_CAP_LOCK && VCMD_LAW_CAP_HANDBRAKE == VCMD_CAP_HANDBRAKE &&
               VCMD_LAW_CAP_WASHER == VCMD_CAP_WASHER,
               "VehicleCommandLaw.h mirror");
-static_assert(VCMD_RC_VALID_MIN_US == RC_CHANNEL_VALID_MIN_US && VCMD_RC_VALID_MAX_US == RC_CHANNEL_VALID_MAX_US &&
+// RcRemoteLaw.h mirrors (change add-rc-channels-remote-buttons): validity window, bands, button
+// threshold, confirmation counts and the chancount boundary. The bands stay contiguous and their
+// outer edges are the validity window ("inside the window" ≡ "inside a band").
+static_assert(RC_LAW_VALID_MIN_US == RC_CHANNEL_VALID_MIN_US && RC_LAW_VALID_MAX_US == RC_CHANNEL_VALID_MAX_US &&
               RC_GEAR_LOW_MIN == RC_CHANNEL_VALID_MIN_US && RC_GEAR_REVERSE_MAX == RC_CHANNEL_VALID_MAX_US &&
-              RC_GEAR_LOW_MAX == 1306 && RC_GEAR_NEUTRAL_MAX == 1733 &&
+              RC_LAW_GEAR_LOW_MAX == RC_GEAR_LOW_MAX && RC_GEAR_NEUTRAL_MIN == RC_GEAR_LOW_MAX + 1 &&
+              RC_LAW_GEAR_NEUTRAL_MAX == RC_GEAR_NEUTRAL_MAX && RC_GEAR_REVERSE_MIN == RC_GEAR_NEUTRAL_MAX + 1 &&
               RC_IGNITION_OFF_MIN == RC_CHANNEL_VALID_MIN_US && RC_IGNITION_ON_MAX == RC_CHANNEL_VALID_MAX_US &&
-              RC_IGNITION_OFF_MAX == 1200 && RC_IGNITION_ACC_MAX == 1520 &&
-              RC_FRONT_LIGHT_THRESHOLD == 1520,
-              "VehicleCommandLaw.h RC bands mirror");
+              RC_LAW_IGN_OFF_MAX == RC_IGNITION_OFF_MAX && RC_IGNITION_ACC_MIN == RC_IGNITION_OFF_MAX + 1 &&
+              RC_LAW_IGN_ACC_MAX == RC_IGNITION_ACC_MAX && RC_IGNITION_ON_MIN == RC_IGNITION_ACC_MAX + 1 &&
+              RC_LAW_LIGHT_THRESHOLD == RC_FRONT_LIGHT_THRESHOLD,
+              "RcRemoteLaw.h RC bands mirror");
+static_assert(RC_LAW_BUTTON_THRESHOLD_US == RC_BUTTON_THRESHOLD_US &&
+              RC_LAW_BUTTON_CONFIRM == RC_BUTTON_CONFIRM_SAMPLES &&
+              RC_LAW_SWITCH_CONFIRM == RC_SWITCH_CONFIRM_SAMPLES &&
+              RC_LAW_LEVEL_MIN_CHANCOUNT == RC_REMOTE_LEVEL_MIN_CHANCOUNT,
+              "RcRemoteLaw.h remote constants mirror");
+static_assert(RC_REMOTE_LEVEL_MIN_CHANCOUNT >= 2 && RC_BUTTON_CONFIRM_SAMPLES >= 1 && RC_SWITCH_CONFIRM_SAMPLES >= 1,
+              "RC remote constants out of range");
+static_assert(RcChannelConfig::PULSE_GEAR >= 1 && RcChannelConfig::PULSE_LIGHT <= 18 &&
+              RcChannelConfig::LEVEL_GEAR >= 1 && RcChannelConfig::LEVEL_LIGHT <= 18,
+              "RC_CHANNELS carries chan1..chan18");
+// AutopilotCommandLaw.h mirrors
+static_assert(AP_LAW_ACK_TIMEOUT_MS == MAVLINK_AP_CMD_ACK_TIMEOUT_MS && AP_LAW_MAX_ATTEMPTS == MAVLINK_AP_CMD_MAX_ATTEMPTS &&
+              AP_LAW_IN_PROGRESS_MAX_MS == MAVLINK_AP_CMD_IN_PROGRESS_MAX_MS &&
+              AP_LAW_OWN_SYSID == MAVLINK_SYSTEM_ID && AP_LAW_OWN_COMPID == MAVLINK_COMPONENT_ID,
+              "AutopilotCommandLaw.h mirror");
+static_assert(AP_LAW_MAV_RESULT_ACCEPTED == MAV_RESULT_ACCEPTED &&
+              AP_LAW_MAV_RESULT_TEMPORARILY_REJECTED == MAV_RESULT_TEMPORARILY_REJECTED &&
+              AP_LAW_MAV_RESULT_DENIED == MAV_RESULT_DENIED && AP_LAW_MAV_RESULT_UNSUPPORTED == MAV_RESULT_UNSUPPORTED &&
+              AP_LAW_MAV_RESULT_FAILED == MAV_RESULT_FAILED && AP_LAW_MAV_RESULT_IN_PROGRESS == MAV_RESULT_IN_PROGRESS &&
+              AP_LAW_MAV_RESULT_CANCELLED == MAV_RESULT_CANCELLED,
+              "AutopilotCommandLaw.h MAV_RESULT mirror");
 static_assert(firmwareVersionCode(FIRMWARE_VERSION) > 0, "FIRMWARE_VERSION must be major.minor.patch");
 
 const char* vcmdResultName(uint8_t r) {
@@ -112,10 +139,19 @@ MavlinkInterface::MavlinkInterface()
       lastCapsTx_(0),
       capsSentOnce_(false),
       lastIgnStateTx_(0xFF),
+      rcChancount_(0),
+      rcLastRxMs_(0),
+      rcSampleCount_(0),
+      rcRateWindowCount_(0),
+      rcRate_(0.0f),
+      apArmResultPending_(false),
       lastFailsafe_(false),
       stateInitialized_(false) {
     for (uint8_t i = 0; i < 16; i++) {
         channels_[i] = RC_US_CENTER;
+    }
+    for (uint8_t i = 0; i < 18; i++) {
+        rcChannels_[i] = 0;   // 0 = absent (never received)
     }
     lastGear_[0] = '\0';
     lastIgnition_[0] = '\0';
@@ -210,6 +246,20 @@ void MavlinkInterface::update() {
                     handleServoOutputRaw(servoUs);
                     break;
                 }
+                case MAVLINK_MSG_ID_RC_CHANNELS: {
+                    // Remote buttons / switches only (design D1). Stored RAW: no clampUs().
+                    mavlink_rc_channels_t rc;
+                    mavlink_msg_rc_channels_decode(&msg, &rc);
+                    const uint16_t chanUs[18] = {
+                        rc.chan1_raw,  rc.chan2_raw,  rc.chan3_raw,  rc.chan4_raw,
+                        rc.chan5_raw,  rc.chan6_raw,  rc.chan7_raw,  rc.chan8_raw,
+                        rc.chan9_raw,  rc.chan10_raw, rc.chan11_raw, rc.chan12_raw,
+                        rc.chan13_raw, rc.chan14_raw, rc.chan15_raw, rc.chan16_raw,
+                        rc.chan17_raw, rc.chan18_raw
+                    };
+                    handleRcChannels(msg.sysid, msg.compid, chanUs, rc.chancount);
+                    break;
+                }
                 case MAVLINK_MSG_ID_PARAM_VALUE: {
                     mavlink_param_value_t pv;
                     mavlink_msg_param_value_decode(&msg, &pv);
@@ -236,6 +286,14 @@ void MavlinkInterface::update() {
                         Debug::printfFeature(DebugFeature::MAVLINK,
                             "[MAV] SET_MESSAGE_INTERVAL ack: %s (%u)\n", r, ack.result);
                     }
+                    // The outstanding arm / disarm request (design D6): sender = the learned
+                    // autopilot, command and target checked by the tracker.
+                    if (targetKnown_ &&
+                        apCmd_.onAck(msg.sysid == targetSystem_ && msg.compid == targetComponent_,
+                                     ack.command, ack.target_system, ack.target_component,
+                                     ack.result, millis()) == ApCmdStep::DONE) {
+                        onApCmdDone();
+                    }
                     break;
                 }
                 default:
@@ -246,15 +304,28 @@ void MavlinkInterface::update() {
 
     uint32_t now = millis();
 
-    // Request — and periodically re-request — the command stream until it is flowing
-    // at a healthy rate. The one-shot request can be lost or rejected at boot;
-    // re-requesting also recovers after an autopilot reboot. SERVO_OUTPUT_RAW is the only
-    // inbound STREAM: the outbound odometry is body-frame and needs no yaw. (The SPEED_MAX
-    // parameter below is polled per-value, not streamed.)
-    if (targetKnown_ && isLinkUp() && lastCmdRate_ < MAVLINK_STREAM_MIN_RATE_HZ &&
+    // Request — and periodically re-request — the two inbound streams until both flow at a
+    // healthy rate. The one-shot request can be lost or rejected at boot; re-requesting also
+    // recovers after an autopilot reboot. SERVO_OUTPUT_RAW (commands) and RC_CHANNELS (remote
+    // buttons / switches) are the only inbound STREAMS: the outbound odometry is body-frame and
+    // needs no yaw. (The SPEED_MAX parameter below is polled per-value, not streamed.) A port that
+    // never delivers RC_CHANNELS makes this repeat every MAVLINK_STREAM_REREQUEST_MS — accepted
+    // (two short frames), and visible in the log line.
+    if (targetKnown_ && isLinkUp() &&
+        (lastCmdRate_ < MAVLINK_STREAM_MIN_RATE_HZ || rcRate_ < RC_CHANNELS_MIN_RATE_HZ) &&
         (lastStreamRequestTime_ == 0 || now - lastStreamRequestTime_ >= MAVLINK_STREAM_REREQUEST_MS)) {
-        requestServoOutputStream();
+        requestCommandStreams();
         lastStreamRequestTime_ = now;
+    }
+
+    // Outstanding arm / disarm: resend on no ACK, end on the attempt limit or a link loss.
+    {
+        const ApCmdStep st = apCmd_.tick(now, isLinkUp());
+        if (st == ApCmdStep::RESEND) {
+            sendArmDisarm();
+        } else if (st == ApCmdStep::DONE) {
+            onApCmdDone();
+        }
     }
 
     // Poll the subscribed autopilot parameters (SPEED_MAX, MOT_SPD_SCA_BASE). The poll NEVER
@@ -280,12 +351,14 @@ void MavlinkInterface::update() {
         }
     }
 
-    // Rolling command-rate estimate
+    // Rolling command-rate and RC_CHANNELS-rate estimates (same 1 s window)
     if (now - rateWindowStart_ >= 1000) {
         float windowMs = (float)(now - rateWindowStart_);
         lastCmdRate_ = (float)rateWindowCount_ * 1000.0f / windowMs;
+        rcRate_ = (float)rcRateWindowCount_ * 1000.0f / windowMs;
         rateWindowStart_ = now;
         rateWindowCount_ = 0;
+        rcRateWindowCount_ = 0;
     }
 
     // Periodic link log
@@ -298,14 +371,18 @@ void MavlinkInterface::update() {
             isSignalValid() ? "Y" : "N",
             (unsigned long)(heartbeatSeen_ ? now - lastHeartbeatTime_ : 0),
             isLinkUp() ? "Y" : "N");
-        // Decoded command channels (µs) — steering / throttle-brake / gear / ignition / light
+        // Decoded command channels (µs) — steering / throttle-brake from SERVO_OUTPUT_RAW — and
+        // the RAW remote channels from RC_CHANNELS (chancount, freshness, CH3-6 pulse remote,
+        // CH9 / 10 / 12 level remote; 0 / 65535 = absent).
         Debug::printfFeature(DebugFeature::MAVLINK,
-            "[MAV] ch S:%u T:%u G:%u I:%u L:%u\n",
+            "[MAV] ch S:%u T:%u rc n=%u fresh=%s rate:%.1fHz 3:%u 4:%u 5:%u 6:%u 9:%u 10:%u 12:%u\n",
             getChannel(ServoChannelConfig::STEERING),
             getChannel(ServoChannelConfig::THROTTLE),
-            getChannel(ServoChannelConfig::TRANSMISSION),
-            getChannel(ServoChannelConfig::IGNITION),
-            getChannel(ServoChannelConfig::FRONT_LIGHT));
+            (unsigned)rcChancount_, isRcChannelsFresh() ? "Y" : "N", rcRate_,
+            getRcChannel(RcChannelConfig::PULSE_GEAR), getRcChannel(RcChannelConfig::PULSE_IGNITION),
+            getRcChannel(RcChannelConfig::PULSE_ARM), getRcChannel(RcChannelConfig::PULSE_LIGHT),
+            getRcChannel(RcChannelConfig::LEVEL_GEAR), getRcChannel(RcChannelConfig::LEVEL_IGNITION),
+            getRcChannel(RcChannelConfig::LEVEL_LIGHT));
         // Wheel-odometry health: the TX count and the last integration interval. A frozen
         // viso count means a gate is closed (link, speed validity, or rolling in
         // neutral/unknown); a dt far from MAVLINK_REPORT_TX_MS means the baseline keeps
@@ -371,14 +448,109 @@ void MavlinkInterface::handleServoOutputRaw(const uint16_t* servoUs) {
     rateWindowCount_++;
 }
 
-void MavlinkInterface::requestServoOutputStream() {
+void MavlinkInterface::handleRcChannels(uint8_t sysid, uint8_t compid, const uint16_t* chanUs, uint8_t chancount) {
+    // Learned autopilot only (design D1): before it is learned, and from any other sender (a
+    // ground station, another component), the message is dropped — values, counter and
+    // freshness unchanged.
+    if (!targetKnown_ || sysid != targetSystem_ || compid != targetComponent_) {
+        return;
+    }
+    for (uint8_t i = 0; i < 18; i++) {
+        rcChannels_[i] = chanUs[i];   // RAW — 0 / UINT16_MAX stay out of the validity window
+    }
+    rcChancount_ = chancount;
+    rcLastRxMs_ = millis();
+    rcSampleCount_++;
+    rcRateWindowCount_++;
+}
+
+uint16_t MavlinkInterface::getRcChannel(uint8_t channel) const {
+    if (channel < 1 || channel > 18) {
+        return 0;
+    }
+    return rcChannels_[channel - 1];
+}
+
+bool MavlinkInterface::isRcChannelsFresh() const {
+    if (rcSampleCount_ == 0) {
+        return false;
+    }
+    return (millis() - rcLastRxMs_) < RC_CHANNELS_TIMEOUT_MS;
+}
+
+uint32_t MavlinkInterface::getRcAgeMs() const {
+    if (rcSampleCount_ == 0) {
+        return RC_CHANNELS_TIMEOUT_MS;   // never received: treat as stale (like getSignalAge())
+    }
+    return millis() - rcLastRxMs_;
+}
+
+bool MavlinkInterface::isAutopilotArmed(bool& known) const {
+    known = hasAutopilotMode();
+    return known && (baseMode_ & MAV_MODE_FLAG_SAFETY_ARMED) != 0;
+}
+
+bool MavlinkInterface::requestArmDisarm(bool arm) {
+    if (!serial_ || !targetKnown_ || !isLinkUp()) {
+        Debug::printfFeature(DebugFeature::MAVLINK, "[MAV] ARM_DISARM %s refused: no autopilot\n",
+                             arm ? "arm" : "disarm");
+        return false;
+    }
+    if (!apCmd_.start(MAV_CMD_COMPONENT_ARM_DISARM, arm ? 1 : 0, millis())) {
+        Debug::printfFeature(DebugFeature::MAVLINK, "[MAV] ARM_DISARM %s refused: busy\n",
+                             arm ? "arm" : "disarm");
+        return false;
+    }
+    sendArmDisarm();
+    return true;
+}
+
+void MavlinkInterface::sendArmDisarm() {
+    if (!serial_ || !apCmd_.busy()) {
+        return;
+    }
+    mavlink_message_t msg;
+    uint8_t buf[MAVLINK_MAX_PACKET_LEN];
+    // param1 1 = arm, 0 = disarm; param2 0 — the force magic (21196) is NEVER sent: the
+    // autopilot's own arming checks decide. confirmation 0 on the first send, +1 per retry.
+    mavlink_msg_command_long_pack(
+        MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &msg,
+        targetSystem_, targetComponent_,
+        MAV_CMD_COMPONENT_ARM_DISARM, apCmd_.confirmation(),
+        apCmd_.token ? 1.0f : 0.0f,   // param1
+        0.0f,                         // param2: no force
+        0, 0, 0, 0, 0);
+    uint16_t len = mavlink_msg_to_send_buffer(buf, &msg);
+    serial_->write(buf, len);
+    Debug::printfFeature(DebugFeature::MAVLINK, "[MAV] ARM_DISARM %s sent (try %u, confirmation %u) to %u/%u\n",
+                         apCmd_.token ? "arm" : "disarm", (unsigned)apCmd_.sends,
+                         (unsigned)apCmd_.confirmation(), (unsigned)targetSystem_, (unsigned)targetComponent_);
+}
+
+void MavlinkInterface::onApCmdDone() {
+    const ApCmdOutcome& o = apCmd_.outcome();
+    Debug::printfFeature(DebugFeature::MAVLINK, "[MAV] ARM_DISARM %s -> %s tries=%u\n",
+                         o.token ? "arm" : "disarm", apCmdResultName(o.result), (unsigned)o.tries);
+    apArmResultPending_ = true;
+}
+
+bool MavlinkInterface::consumeArmResult(ApCmdOutcome& out) {
+    if (!apArmResultPending_) {
+        return false;
+    }
+    apArmResultPending_ = false;
+    out = apCmd_.outcome();
+    return true;
+}
+
+void MavlinkInterface::requestCommandStreams() {
     mavlink_message_t msg;
     uint8_t buf[MAVLINK_MAX_PACKET_LEN];
     uint16_t len;
 
     // 1) Legacy REQUEST_DATA_STREAM — sets the rate of the whole RC_CHANNELS
-    //    stream group (which contains SERVO_OUTPUT_RAW). Honored by ArduPilot on
-    //    ports where SET_MESSAGE_INTERVAL is denied (e.g. SERIAL4/TELEM4).
+    //    stream group (which contains SERVO_OUTPUT_RAW and RC_CHANNELS). Honored by ArduPilot
+    //    on ports where SET_MESSAGE_INTERVAL is denied (e.g. SERIAL4/TELEM4).
     mavlink_msg_request_data_stream_pack(
         MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &msg,
         targetSystem_, targetComponent_,
@@ -400,9 +572,22 @@ void MavlinkInterface::requestServoOutputStream() {
     len = mavlink_msg_to_send_buffer(buf, &msg);
     serial_->write(buf, len);
 
+    // 3) SET_MESSAGE_INTERVAL for RC_CHANNELS (#65) — the remote buttons / switches.
+    const float rcIntervalUs = 1000000.0f / (float)MAVLINK_RC_CHANNELS_RATE_HZ;
+    mavlink_msg_command_long_pack(
+        MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &msg,
+        targetSystem_, targetComponent_,
+        MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+        (float)MAVLINK_MSG_ID_RC_CHANNELS,       // param1: message id
+        rcIntervalUs,                            // param2: interval (µs)
+        0, 0, 0, 0, 0);
+    len = mavlink_msg_to_send_buffer(buf, &msg);
+    serial_->write(buf, len);
+
     Debug::printfFeature(DebugFeature::MAVLINK,
-        "[MAV] Requested SERVO_OUTPUT_RAW @ %d Hz (REQUEST_DATA_STREAM + SET_MESSAGE_INTERVAL)\n",
-        MAVLINK_SERVO_OUTPUT_RATE_HZ);
+        "[MAV] Requested SERVO_OUTPUT_RAW @ %d Hz + RC_CHANNELS @ %d Hz (REQUEST_DATA_STREAM + SET_MESSAGE_INTERVAL); "
+        "servo %.1f Hz, rc %.1f Hz\n",
+        MAVLINK_SERVO_OUTPUT_RATE_HZ, MAVLINK_RC_CHANNELS_RATE_HZ, lastCmdRate_, rcRate_);
 }
 
 // ============================================================================
@@ -1280,18 +1465,6 @@ float MavlinkInterface::getThrottle() const {
     return percentage;
 }
 
-TransmissionController::Gear MavlinkInterface::getGear() const {
-    uint16_t valueUs = getChannel(ServoChannelConfig::TRANSMISSION);
-    if (valueUs >= RC_GEAR_REVERSE_MIN && valueUs <= RC_GEAR_REVERSE_MAX) {
-        return TransmissionController::Gear::GEAR_REVERSE;
-    } else if (valueUs >= RC_GEAR_NEUTRAL_MIN && valueUs <= RC_GEAR_NEUTRAL_MAX) {
-        return TransmissionController::Gear::GEAR_NEUTRAL;
-    } else if (valueUs >= RC_GEAR_LOW_MIN && valueUs <= RC_GEAR_LOW_MAX) {
-        return TransmissionController::Gear::GEAR_LOW;
-    }
-    return TransmissionController::Gear::GEAR_NEUTRAL;
-}
-
 float MavlinkInterface::getBrake() const {
     uint16_t valueUs = getChannel(ServoChannelConfig::THROTTLE);
     if (valueUs >= RC_US_CENTER) {
@@ -1300,23 +1473,6 @@ float MavlinkInterface::getBrake() const {
     // Invert: center→0%, min→100%
     uint16_t inverted = RC_US_CENTER - (valueUs - RC_US_MIN);
     return mapToPercentage(inverted, RC_US_MIN, RC_US_CENTER);
-}
-
-MavlinkInterface::IgnitionState MavlinkInterface::getIgnitionState() const {
-    uint16_t valueUs = getChannel(ServoChannelConfig::IGNITION);
-    if (valueUs >= RC_IGNITION_OFF_MIN && valueUs <= RC_IGNITION_OFF_MAX) {
-        return IgnitionState::OFF;
-    } else if (valueUs >= RC_IGNITION_ACC_MIN && valueUs <= RC_IGNITION_ACC_MAX) {
-        return IgnitionState::ACC;
-    } else if (valueUs >= RC_IGNITION_ON_MIN && valueUs <= RC_IGNITION_ON_MAX) {
-        return IgnitionState::IGNITION;
-    }
-    return IgnitionState::OFF;  // safe default
-}
-
-bool MavlinkInterface::getFrontLight() const {
-    uint16_t valueUs = getChannel(ServoChannelConfig::FRONT_LIGHT);
-    return (valueUs > RC_FRONT_LIGHT_THRESHOLD);
 }
 
 // ============================================================================

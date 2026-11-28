@@ -6,14 +6,25 @@
 #include "TransmissionController.h"
 #include "VehicleCommandLaw.h"
 #include "IboosterLaw.h"
+#include "AutopilotCommandLaw.h"
 
 /**
  * @brief MAVLink 2 vehicle interface to a Pixhawk autopilot (TELEM2).
  *
  * Replaces the former S-bus transport. Decodes per-channel actuator commands
  * from the MAVLink SERVO_OUTPUT_RAW message (servo PWM microseconds) and exposes
- * the same typed command API the vehicle layer consumes
- * (steering/throttle/gear/brake/ignition/light). Also reports vehicle state back
+ * the typed command API the vehicle layer consumes (steering / throttle / brake only).
+ *
+ * Two inbound STREAMS are requested from the learned autopilot (change
+ * add-rc-channels-remote-buttons): SERVO_OUTPUT_RAW is the COMMAND stream (steering,
+ * throttle/brake, isSignalValid(), the input source, the fail-safe), RC_CHANNELS (#65) feeds
+ * only the remote buttons and switches (gear / ignition / arm / headlight) and is stored RAW,
+ * with its own freshness that never touches the command stream. The vehicle layer decodes the
+ * remote inputs (include/RcRemoteLaw.h); this transport only stores them. It also sends ONE
+ * outbound command, MAV_CMD_COMPONENT_ARM_DISARM to the autopilot on the vehicle layer's
+ * request, tracked through COMMAND_ACK (include/AutopilotCommandLaw.h).
+ *
+ * Also reports vehicle state back
  * to the MAVLink network: HEARTBEAT plus a single EFI_STATUS from this component,
  * a VFR_HUD carrying hall-sensor ground speed, the steering VESC's telemetry plus the
  * applied steering speed-scale as exactly six NAMED_VALUE_FLOAT values (STEER_POS,
@@ -73,15 +84,6 @@
  */
 class MavlinkInterface {
 public:
-    /**
-     * @brief Ignition state enum for relay control (same semantics as before).
-     */
-    enum class IgnitionState {
-        OFF,        // All power off
-        ACC,        // Accessory power only
-        IGNITION    // Full ignition (triggers auto-cranking)
-    };
-
     /**
      * @brief MAVLink link quality / liveness metrics.
      */
@@ -197,7 +199,8 @@ public:
                uint8_t uartNum = MAVLINK_UART_NUM, uint32_t baud = MAVLINK_BAUD_RATE);
 
     /**
-     * @brief Parse inbound bytes, refresh link timers, request the command stream.
+     * @brief Parse inbound bytes, refresh link timers, request the command and RC_CHANNELS
+     * streams, retry / time out the outstanding autopilot command.
      * Call every loop iteration. Non-blocking.
      */
     void update();
@@ -218,12 +221,60 @@ public:
 
     // ---- Mapped vehicle commands -------------------------------------------
 
+    // Steering and throttle/brake only. Gear / ignition / light are NOT servo outputs since
+    // 1.6.4: they come from the RC_CHANNELS remote inputs below and from the GCS commands.
     float getSteering() const;                       // -100..+100 (0 = center)
     float getThrottle() const;                        // 0..100 (0 = idle)
-    TransmissionController::Gear getGear() const;     // REVERSE/NEUTRAL/LOW
     float getBrake() const;                           // 0..100 (0 = released)
-    IgnitionState getIgnitionState() const;           // OFF/ACC/IGNITION
-    bool getFrontLight() const;                       // true = ON
+
+    // ---- RC_CHANNELS remote inputs (raw, never clamped) ----------------------
+    //
+    // Accepted from the learned autopilot only. A value outside RC_CHANNEL_VALID_MIN_US ..
+    // _MAX_US (incl. 0 and UINT16_MAX) is ABSENT for every consumer. The freshness of this stream
+    // never affects isSignalValid(), the input source or the fail-safe.
+
+    /** @brief Raw chanN_raw (1-18) of the last accepted RC_CHANNELS, 0 if never / out of range. */
+    uint16_t getRcChannel(uint8_t channel) const;
+
+    /** @brief chancount of the last accepted RC_CHANNELS (0 when never received). */
+    uint8_t getRcChancount() const { return rcChancount_; }
+
+    /** @brief Monotonic count of accepted RC_CHANNELS messages (a change = a fresh sample). */
+    uint32_t getRcSampleCount() const { return rcSampleCount_; }
+
+    /** @brief True while an RC_CHANNELS was accepted within RC_CHANNELS_TIMEOUT_MS. */
+    bool isRcChannelsFresh() const;
+
+    /** @brief Measured RC_CHANNELS rate (Hz, 1 s window). */
+    float getRcRate() const { return rcRate_; }
+
+    /** @brief ms since the last accepted RC_CHANNELS (RC_CHANNELS_TIMEOUT_MS if never). */
+    uint32_t getRcAgeMs() const;
+
+    // ---- Autopilot arm / disarm (outbound COMMAND_LONG 400) ------------------
+
+    /**
+     * @brief Armed state from the learned autopilot's HEARTBEAT base_mode
+     * (MAV_MODE_FLAG_SAFETY_ARMED). `known` = hasAutopilotMode(); false → unknown.
+     */
+    bool isAutopilotArmed(bool& known) const;
+
+    /**
+     * @brief Send MAV_CMD_COMPONENT_ARM_DISARM (param1 1 arm / 0 disarm, never the force magic)
+     * to the learned autopilot and track its COMMAND_ACK (retries on no ACK, none on a rejection).
+     * @return false (nothing sent) while a command is outstanding, or with no autopilot learned /
+     *         link down
+     */
+    bool requestArmDisarm(bool arm);
+
+    /** @brief True while an arm / disarm request is outstanding. */
+    bool isArmDisarmBusy() const { return apCmd_.busy(); }
+
+    /**
+     * @brief Take the end of the last arm / disarm request, once (for the vehicle layer's journal
+     * line). token 1 = arm, 0 = disarm.
+     */
+    bool consumeArmResult(ApCmdOutcome& out);
 
     // ---- Link monitoring ----------------------------------------------------
 
@@ -424,6 +475,18 @@ private:
     bool     capsSentOnce_;            // the first QB_CAPS goes out on the first report()
     uint8_t  lastIgnStateTx_;          // value last sent as IGN_STATE (0xFF = none yet)
 
+    // RC_CHANNELS (#65) — remote buttons / switches, RAW, learned autopilot only
+    uint16_t rcChannels_[18];          // chan1_raw..chan18_raw as received (0 = never)
+    uint8_t  rcChancount_;             // chancount of the last accepted message (0 = never)
+    uint32_t rcLastRxMs_;              // millis() of the last accepted message
+    uint32_t rcSampleCount_;           // accepted messages since boot (0 = never)
+    uint32_t rcRateWindowCount_;       // messages in the current 1 s rate window
+    float    rcRate_;                  // measured rate, Hz
+
+    // Outbound MAV_CMD_COMPONENT_ARM_DISARM with COMMAND_ACK tracking (one slot)
+    ApCmdTracker apCmd_;
+    bool     apArmResultPending_;      // apCmd_.outcome() not yet taken by consumeArmResult()
+
     // Change detection for STATUSTEXT
     char     lastGear_[4];
     char     lastIgnition_[12];
@@ -434,7 +497,10 @@ private:
     // pattern) so this header stays free of the mavlink C library headers.
     void handleHeartbeat(uint8_t sysid, uint8_t compid, uint8_t baseMode, uint32_t customMode);
     void handleServoOutputRaw(const uint16_t* servoUs);
-    void requestServoOutputStream();
+    void handleRcChannels(uint8_t sysid, uint8_t compid, const uint16_t* chanUs, uint8_t chancount);
+    void requestCommandStreams();
+    void sendArmDisarm();               // (re)send the outstanding apCmd_ COMMAND_LONG
+    void onApCmdDone();                 // log the end of apCmd_ once and latch it for the vehicle layer
     void sendStatusText(uint8_t severity, const char* text);
 
     // Send one NAMED_VALUE_FLOAT (251) from this component. `name` is a plain C string and is

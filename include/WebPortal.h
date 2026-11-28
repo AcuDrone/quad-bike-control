@@ -199,6 +199,15 @@ public:
         uint32_t mav_link_age;     // Time since last command frame (ms)
         uint32_t mav_heartbeat_age; // Time since last autopilot heartbeat (ms)
 
+        // Remote-control input state (RC_CHANNELS, change add-rc-channels-remote-buttons) —
+        // read-only status, no setting
+        uint8_t rc_remote;        // active remote: 0 none, 1 pulse (DS-650), 2 level (TX12)
+        uint8_t rc_chancount;     // last accepted RC_CHANNELS.chancount (0 = never)
+        bool rc_fresh;            // RC_CHANNELS accepted within RC_CHANNELS_TIMEOUT_MS
+        float rc_rate;            // measured RC_CHANNELS rate, Hz
+        uint32_t rc_age;          // ms since the last accepted RC_CHANNELS (RC_CHANNELS_TIMEOUT_MS if never)
+        int8_t ap_armed;          // autopilot armed: 1 armed, 0 disarmed, -1 unknown
+
         // Gear transition state
         bool gear_switching;      // True if gear change in progress
 

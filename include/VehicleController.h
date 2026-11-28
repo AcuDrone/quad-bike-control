@@ -23,6 +23,7 @@
 #include "ParkBrakeLaw.h"
 #include "SpeedGovernorLaw.h"
 #include "VehicleCommandLaw.h"
+#include "RcRemoteLaw.h"
 #include "CrankLaw.h"
 #include "IServiceBrake.h"
 #include "IboosterBrake.h"
@@ -550,6 +551,14 @@ public:
      */
     VehicleCmdOutcome executeVehicleCommand(VehicleCmdFunction fn, int32_t value) override;
 
+    /**
+     * @brief Active remote for telemetry / the journal: NONE while RC_CHANNELS is not fresh,
+     * else classified from its chancount (rcRemoteKind()). Independent of the input source.
+     */
+    RcRemoteKind getRcRemoteKind() const {
+        return mavlink_.isRcChannelsFresh() ? rcRemoteKind(mavlink_.getRcChancount()) : RcRemoteKind::NONE;
+    }
+
     /** @brief Capability bitmask (VCMD_CAP_*): bits 0-5 fixed at boot, bit6 = washer fitted switch. */
     uint16_t getVehicleCapsMask() const;
 
@@ -662,11 +671,15 @@ private:
     float pidPrevError_;                // Previous error (for derivative)
     uint16_t lastPIDThrottleUs_;        // Last PID-computed throttle µs (held on CAN stale)
 
-    // RC gear / ignition / light / lock: last in-band value per channel + the pending RC gear.
-    // Applied only on a change ("last change wins" with the GCS commands); cleared in every loop
-    // in which the source is not MAVLink, so the first valid frame back re-applies everything
-    // (boot, fail-safe exit, return from the web portal — design D6).
-    VcmdRcState rc_;
+    // Remote buttons / switches from RC_CHANNELS (change add-rc-channels-remote-buttons,
+    // include/RcRemoteLaw.h): the active remote, the pulse-remote buttons, the level-remote
+    // switches and the pending level gear. One step per fresh RC_CHANNELS sample, under MAVLink
+    // control only. Re-baselined (no action on the next sample) in every loop in which MAVLink is
+    // not in control — fail-safe, web portal — and on a stale stream / a change of remote, so a
+    // hand-over or a link loss never re-applies a switch or re-cranks.
+    RcRemoteState remotes_;
+    uint32_t lastRcSampleCount_;     // MavlinkInterface::getRcSampleCount() consumed last
+    RcRemoteKind journalRcKind_;     // active remote last journaled (rc_remote line)
 
     uint32_t lastSpeedLimitWarnMs_; // rate limit for the "limiter armed, speed invalid" log
 
@@ -786,6 +799,20 @@ private:
     void processSetParkBrakeTravelMsCommand(float value, WebPortal& webPortal);
     void processSetParkBrakeThrPassPctCommand(float value, WebPortal& webPortal);
     void processSetParkBrakeInvertCommand(bool invert, WebPortal& webPortal);
+    /**
+     * @brief Remote buttons / switches (RC_CHANNELS): fresh-sample gate, RcRemoteState::step(),
+     * the pulse toggles and level actions, the pending level-gear retry. Called from
+     * processMavlinkCommands() only (MAVLink in control, command stream valid).
+     */
+    void processRemoteInputs();
+    void onPulsePress(uint8_t button);              // RC_BTN_* toggle action
+    void onLevelChange(uint8_t level, int8_t pos);  // RC_LVL_* change action
+
+    /**
+     * @brief Every loop: journal a change of the active remote (rc_remote) and the end of an
+     * arm / disarm request (ap_arm). Independent of the input source.
+     */
+    void journalRemoteEvents();
 
     /** @brief GCS / RC common actions (ignition OFF persists the counters on a transition). */
     void ignitionOffAndPersist();

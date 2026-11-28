@@ -410,15 +410,59 @@ static_assert(GEAR_CODE_LOW != 0b000 && GEAR_CODE_HIGH != 0b000 && GEAR_CODE_NEU
 // Servo-output channel assignments (SERVO_OUTPUT_RAW servoN_raw indices, 1-16).
 // Mirrors the function map previously used for S-bus. ArduPilot SERVOn_FUNCTION
 // outputs must align with these indices.
-// Channels 5, 7 and 8 are intentionally unused: their raw values are decoded and shown on the
-// web page but drive nothing (7: the lock moved off RC in 1.5.34; until 1.5.33 it drove the lock, Relay_4+5+6).
+// Only steering and throttle/brake come from SERVO_OUTPUT_RAW (since 1.6.4, change
+// add-rc-channels-remote-buttons). Servo channels 3-8 are unused: their raw values are decoded
+// and shown on the web page but drive nothing (3 / 4 / 6 were gear / ignition / light up to
+// 1.6.3; 7 was the lock, Relay_4+5+6, up to 1.5.33). Gear / ignition / arm / light come from the
+// remote buttons and switches in RC_CHANNELS (RcChannelConfig below) and from the GCS commands.
 struct ServoChannelConfig {
     static constexpr uint8_t STEERING = 1;      // Steering (-100% to +100%)
     static constexpr uint8_t THROTTLE = 2;      // Throttle/Brake combined (above center=throttle, below=brake)
-    static constexpr uint8_t TRANSMISSION = 3;  // Gear selector (3 positions: R/N/L)
-    static constexpr uint8_t IGNITION = 4;      // Ignition state (OFF/ACC/IGNITION)
-    static constexpr uint8_t FRONT_LIGHT = 6;   // Front light (on/off)
 };
+
+// Remote button / switch channels (RC_CHANNELS chanN_raw, 1-18, RAW µs — never clamped).
+// Pulse remote = HotRC DS-650 through the PPM encoder (6 channels): momentary buttons on CH3-CH6,
+// one action per confirmed press (toggle). Level remote = RadioMaster TX12 over ELRS/CRSF
+// (16 channels): switch levels on CH9 / CH10 / CH12, an action only on a confirmed change.
+// CH11 on the TX12 is the arm switch of the AUTOPILOT (RC11_OPTION=153) and is NOT read here.
+// The decisions live in include/RcRemoteLaw.h.
+struct RcChannelConfig {
+    static constexpr uint8_t PULSE_GEAR     = 3;   // DS-650 gear toggle (L <-> R; N -> L, H -> R)
+    static constexpr uint8_t PULSE_IGNITION = 4;   // DS-650 ignition toggle (OFF/ACC -> ON with auto-crank, ON -> OFF)
+    static constexpr uint8_t PULSE_ARM      = 5;   // DS-650 arm / disarm toggle (COMMAND_LONG 400 from the ESP32)
+    static constexpr uint8_t PULSE_LIGHT    = 6;   // DS-650 headlight toggle
+    static constexpr uint8_t LEVEL_GEAR     = 9;   // TX12 3-position gear switch (L / N / R)
+    static constexpr uint8_t LEVEL_IGNITION = 10;  // TX12 3-position ignition switch (OFF / ACC / ON)
+    static constexpr uint8_t LEVEL_LIGHT    = 12;  // TX12 headlight switch
+    // no CH11 entry: the TX12 arm switch belongs to the autopilot (RC11_OPTION=153)
+};
+
+// RC_CHANNELS (#65) — second inbound stream, buttons / switches only (never steering / throttle,
+// never the input source or the fail-safe). Requested with SET_MESSAGE_INTERVAL next to the
+// SERVO_OUTPUT_RAW request, re-requested every MAVLINK_STREAM_REREQUEST_MS while its own rate is
+// below RC_CHANNELS_MIN_RATE_HZ. Stale after RC_CHANNELS_TIMEOUT_MS: buttons and switches inert.
+#define MAVLINK_RC_CHANNELS_RATE_HZ   25     // requested RC_CHANNELS rate (Hz) — 40 000 µs interval
+#define RC_CHANNELS_TIMEOUT_MS        500    // ms without an accepted RC_CHANNELS → not fresh
+#define RC_CHANNELS_MIN_RATE_HZ       10.0f  // re-request while the measured RC_CHANNELS rate is below this
+
+// Active remote from RC_CHANNELS.chancount: 0 → none, 1 .. (this − 1) → pulse remote (DS-650,
+// 6 channels), ≥ this → level remote (TX12, 16 channels). Bench task 8.1 checks the real counts.
+#define RC_REMOTE_LEVEL_MIN_CHANCOUNT 9
+
+// Pulse-remote buttons: pressed above the threshold (DS-650 reads 2000 µs pressed, 1000 µs at
+// rest); a level must repeat for RC_BUTTON_CONFIRM_SAMPLES consecutive fresh samples to count.
+// Level-remote switches: a new position must repeat for RC_SWITCH_CONFIRM_SAMPLES samples
+// (filters the middle position a 3-position switch passes on its way L <-> R). Bench task 8.6.
+#define RC_BUTTON_THRESHOLD_US        1520
+#define RC_BUTTON_CONFIRM_SAMPLES     2
+#define RC_SWITCH_CONFIRM_SAMPLES     2
+
+// Outbound autopilot command (MAV_CMD_COMPONENT_ARM_DISARM from the pulse remote's CH5) with
+// COMMAND_ACK tracking (include/AutopilotCommandLaw.h): no ACK within the timeout → resend, at
+// most MAX_ATTEMPTS sends in total; IN_PROGRESS keeps it waiting for at most IN_PROGRESS_MAX_MS.
+#define MAVLINK_AP_CMD_ACK_TIMEOUT_MS      500
+#define MAVLINK_AP_CMD_MAX_ATTEMPTS        3
+#define MAVLINK_AP_CMD_IN_PROGRESS_MAX_MS  3000
 
 // MAVLink transport / link parameters
 #define MAVLINK_SERVO_OUTPUT_RATE_HZ  25     // Requested SERVO_OUTPUT_RAW stream rate
@@ -481,7 +525,9 @@ struct ServoChannelConfig {
 #define VCMD_CAP_LOCK             0x10
 #define VCMD_CAP_HANDBRAKE        0x20
 #define VCMD_CAP_WASHER           0x40   // runtime: set only while the washer fitted switch is on
-// RC channels outside this band (incl. 0 = output disabled) are "absent": no change of state.
+// RC_CHANNELS values (raw µs) outside this band — incl. 0 and UINT16_MAX = "no RC input" — are
+// "absent": never a position, no change of state. Equal to the outer edges of the gear and
+// ignition bands below (static_assert'ed in src/MavlinkInterface.cpp).
 #define RC_CHANNEL_VALID_MIN_US   880
 #define RC_CHANNEL_VALID_MAX_US   2160
 
@@ -512,7 +558,9 @@ struct ServoChannelConfig {
 #define RC_STEERING_DEADBAND  2.0f   // % center deadband for steering
 #define RC_THROTTLE_DEADBAND  2.0f   // % idle deadband for throttle
 
-// Gear Selection Ranges (in microseconds) - 3-position switch: L/N/R
+// Level-remote (TX12) switch bands, decoded from the RAW RC_CHANNELS value (not from
+// SERVO_OUTPUT_RAW since 1.6.4). Identical on every vehicle; RC never selects H.
+// Gear Selection Ranges (in microseconds) - 3-position switch: L/N/R (RC_CHANNELS CH9)
 // Full span 880-2160 divided into three equal ~427µs bands, LOW at low PWM
 #define RC_GEAR_LOW_MIN       880
 #define RC_GEAR_LOW_MAX       1306
@@ -521,8 +569,8 @@ struct ServoChannelConfig {
 #define RC_GEAR_REVERSE_MIN   1734
 #define RC_GEAR_REVERSE_MAX   2160
 
-// Ignition State Ranges (in microseconds) - 3-position switch: OFF/ACC/IGNITION
-// Note: IGNITION automatically triggers cranking (auto-stops when engine starts)
+// Ignition State Ranges (in microseconds) - 3-position switch: OFF/ACC/IGNITION (RC_CHANNELS CH10)
+// Note: a change to IGNITION triggers cranking (auto-stops when engine starts)
 #define RC_IGNITION_OFF_MIN   880
 #define RC_IGNITION_OFF_MAX   1200
 #define RC_IGNITION_ACC_MIN   1201
@@ -530,7 +578,7 @@ struct ServoChannelConfig {
 #define RC_IGNITION_ON_MIN    1521
 #define RC_IGNITION_ON_MAX    2160
 
-// Front Light Threshold (in microseconds)
+// Front Light Threshold (in microseconds) — RC_CHANNELS CH12
 #define RC_FRONT_LIGHT_THRESHOLD 1520  // >1520 = ON, <=1520 = OFF
 
 // Digital output states reported back to the GCS as a bitmask carried in
@@ -1286,7 +1334,7 @@ enum class InputSource {
 // Firmware version string (semantic versioning: MAJOR.MINOR.PATCH)
 // Update this constant when releasing new firmware versions, and add a matching
 // entry to include/Changelog.h — the web UI shows both.
-#define FIRMWARE_VERSION "1.6.3"
+#define FIRMWARE_VERSION "1.6.4"
 
 // Hardware this build targets. One value per hardware branch ("Control_v0" on
 // master, "DevKitC-1" on old-board). Reported next to the version in telemetry
