@@ -29,6 +29,17 @@ static TransmissionController::Gear vcmdGearToTrans(int8_t code) {
     }
 }
 
+// Transmission gear → vehicle-command gear code; GEAR_UNKNOWN → RC_LAW_GEAR_UNKNOWN (RcRemoteLaw.h).
+static int8_t transToVcmdGear(TransmissionController::Gear gear) {
+    switch (gear) {
+        case TransmissionController::Gear::GEAR_REVERSE: return (int8_t)VCMD_GEAR_R;
+        case TransmissionController::Gear::GEAR_NEUTRAL: return (int8_t)VCMD_GEAR_N;
+        case TransmissionController::Gear::GEAR_HIGH:    return (int8_t)VCMD_GEAR_H;
+        case TransmissionController::Gear::GEAR_LOW:     return (int8_t)VCMD_GEAR_L;
+        default:                                         return RC_LAW_GEAR_UNKNOWN;
+    }
+}
+
 VehicleController::VehicleController(SteeringController& steering,
                                      ThrottleController& throttle,
                                      TransmissionController& transmission,
@@ -79,6 +90,9 @@ VehicleController::VehicleController(SteeringController& steering,
       pidIntegral_(0.0f),
       pidPrevError_(0.0f),
       lastPIDThrottleUs_(THROTTLE_DEFAULT_IDLE_US),
+      remotes_(),
+      lastRcSampleCount_(0),
+      journalRcKind_(RcRemoteKind::NONE),
       lastSpeedLimitWarnMs_(0),
       lastSpeedLimitMs_(NAN),
       lastSpeedLimitLogMs_(0),
@@ -435,10 +449,13 @@ void VehicleController::update() {
         // No autopilot command path: keep the frame counter in step so a later return to
         // MAVLink never treats an old frame as a fresh rate command.
         lastMavCmdCount_ = mavlink_.getCommandCount();
-        // RC is not in control (fail-safe or web portal): the first valid frame after the
-        // return re-applies gear / ignition / light / lock, exactly as at boot (owner decisions
-        // D-A, D-H). A GCS / web command given meanwhile is not restored.
-        rc_.resync();
+        // MAVLink is not in control (fail-safe or web portal): the first fresh RC_CHANNELS sample
+        // after the return is a BASELINE — nothing is re-applied, no re-crank (change
+        // add-rc-channels-remote-buttons, design D3 / D7; replaces the re-sync of owner decisions
+        // D-A, D-H). A GCS / web command given meanwhile stays in force until the next remote
+        // change. The sample counter is kept in step so the baseline is taken on a NEW sample.
+        remotes_.rebaseline();
+        lastRcSampleCount_ = mavlink_.getRcSampleCount();
         // The scale is a property of the AUTOPILOT command path alone. With the web or the
         // fail-safe in charge nothing is being scaled, so the reported scale must say so rather
         // than freeze at whatever the autopilot path last computed — a stale 0.18 on the portal
@@ -447,6 +464,10 @@ void VehicleController::update() {
         steerScaleApplied_ = 1.0f;
         steerScaleLastMs_ = 0;
     }
+
+    // Journal the active remote (rc_remote) and the end of an arm / disarm request (ap_arm),
+    // whichever source is in control.
+    journalRemoteEvents();
 
     // Perform a latched trip reset. The transport validates and acknowledges the COMMAND_LONG
     // but never holds a SpeedSensor& — the vehicle layer owns the counters, so the request is
@@ -820,8 +841,8 @@ void VehicleController::applyFailsafe() {
         // !failsafeApplied_ above.
         speedSensor_.persistDistance();
         engineHours_.persist();
-        // RC re-sync on the way back (re-crank on recovery) is armed by update(): the RC trackers
-        // are cleared in every loop whose source is not MAVLink (design D6).
+        // No re-sync on the way back: update() re-baselines the remote inputs in every loop whose
+        // source is not MAVLink, so a switch left in ON does not re-crank after recovery.
         failsafeApplied_ = true;
     } else if (currentInputSource_ != InputSource::FAILSAFE && failsafeApplied_) {
         Debug::printlnFeature(DebugFeature::VEHICLE, "[FAILSAFE] Exiting safe state");
@@ -887,7 +908,10 @@ void VehicleController::processMavlinkCommands() {
     lastMavCmdCount_ = cmdCount;
 
     if (!mavlink_.isSignalValid()) {
-        return;  // Safety check
+        // Safety check. Not in control this loop: the next remote sample is a baseline.
+        remotes_.rebaseline();
+        lastRcSampleCount_ = mavlink_.getRcSampleCount();
+        return;
     }
 
     // Apply steering, speed-scaled. applySteeringScale() sits BETWEEN the transport's decoded
@@ -918,52 +942,199 @@ void VehicleController::processMavlinkCommands() {
         throttle_.setThrottlePercent(commandThrottlePct(throttlePct, clip, currentBrakeTarget_ > 0.0f));
     }
 
-    // Gear / ignition / light: "last change wins" with the GCS commands (MAV_CMD_USER_2).
-    // Each RC channel is applied only when its in-band decoded value CHANGES (or on the first
-    // valid frame after a re-sync); an absent / out-of-band channel is not a change, so a GCS
-    // command is never overwritten by an unchanged switch (design D6).
-    // The front-wheel / diff lock is not an RC function (since 1.5.34): channel 7 is not read,
-    // and the lock is set only by the web set_wheel_lock command and the GCS lock command.
-
-    // Gear: an RC edge becomes the pending RC gear, retried until the engine runs and setGear()
-    // accepts (today's retry). An accepted GCS gear cancels it.
-    rc_.stepGear(vcmdRcGear(mavlink_.getChannel(ServoChannelConfig::TRANSMISSION)));
-    if (rc_.gearPending && isEngineRunning()) {
-        const TransmissionController::Gear gear = vcmdGearToTrans(rc_.pendingGear);
-        bool accepted = transmission_.setGear(gear);
-        if (accepted || transmission_.getTargetGear() == gear) {
-            rc_.gearDone();
-        }
-        // If not accepted (e.g. speed interlock), the RC gear stays pending → retry next loop
-    }
-
     // Apply brake
     float brakePct = mavlink_.getBrake();
     applyBrake(brakePct);
 
-    // Ignition, on an RC change only. Cranking is sequenced inside RelayController, which
-    // enforces a pre-crank dwell: the starter (R2) does not engage until the ignition/ECU line
-    // (R1) has been powered for the configured pre-crank dwell (NVS "crank"/dwell_ms, set from the
-    // web, default ACC_PRECRANK_DWELL_MS; immediately if R1 was already up that long).
-    const int8_t rcIgn = vcmdRcIgnition(mavlink_.getChannel(ServoChannelConfig::IGNITION));
-    if (rc_.ignition.step(rcIgn)) {
-        if (rcIgn == VCMD_IGN_OFF) {
-            ignitionOffAndPersist();
-        } else if (rcIgn == VCMD_IGN_ACC) {
-            relayController_.setIgnitionState(RelayController::IgnitionState::ACC);
-        } else {
-            // A fresh RC ON (an edge, or the first frame after a re-sync) arms the dwell-gated
-            // auto-crank; RelayController::update() suppresses it while the engine runs.
-            Debug::printfFeature(DebugFeature::VEHICLE, "[VEHICLE] IGNITION selected - arming pre-crank dwell (%u ms)\n",
-                                 (unsigned)crankDwellMs_);
-            relayController_.requestCrank();
+    // Gear / ignition / arm / light from the remote buttons and switches (RC_CHANNELS), "last
+    // change wins" with the GCS commands. Servo outputs 3-8 drive nothing (since 1.6.4). The
+    // front-wheel / diff lock and the headlight washer are not remote functions.
+    processRemoteInputs();
+}
+
+void VehicleController::processRemoteInputs() {
+    // Stale stream: buttons and switches inert, steering / throttle unaffected (they come from
+    // SERVO_OUTPUT_RAW above). The first sample after it returns is a baseline.
+    if (!mavlink_.isRcChannelsFresh()) {
+        remotes_.onStale();
+        lastRcSampleCount_ = mavlink_.getRcSampleCount();
+        return;
+    }
+
+    // One decoder step per FRESH sample (counter compare), not per loop: the confirmation counts
+    // are in samples (≈ 40 ms each at 25 Hz).
+    const uint32_t n = mavlink_.getRcSampleCount();
+    if (n != lastRcSampleCount_) {
+        lastRcSampleCount_ = n;
+        RcSample smp;
+        smp.chancount = mavlink_.getRcChancount();
+        smp.pulse[RC_BTN_GEAR]     = mavlink_.getRcChannel(RcChannelConfig::PULSE_GEAR);
+        smp.pulse[RC_BTN_IGNITION] = mavlink_.getRcChannel(RcChannelConfig::PULSE_IGNITION);
+        smp.pulse[RC_BTN_ARM]      = mavlink_.getRcChannel(RcChannelConfig::PULSE_ARM);
+        smp.pulse[RC_BTN_LIGHT]    = mavlink_.getRcChannel(RcChannelConfig::PULSE_LIGHT);
+        smp.level[RC_LVL_GEAR]     = mavlink_.getRcChannel(RcChannelConfig::LEVEL_GEAR);
+        smp.level[RC_LVL_IGNITION] = mavlink_.getRcChannel(RcChannelConfig::LEVEL_IGNITION);
+        smp.level[RC_LVL_LIGHT]    = mavlink_.getRcChannel(RcChannelConfig::LEVEL_LIGHT);
+        const RcRemoteEvents ev = remotes_.step(smp);
+        if (ev.baseline) {
+            Debug::printfFeature(DebugFeature::VEHICLE, "[RC] baseline: %s remote n=%u (no action)\n",
+                                 rcRemoteToken(ev.kind), (unsigned)smp.chancount);
+        }
+        for (uint8_t i = 0; i < RC_BTN_COUNT; i++) {
+            if (ev.press[i]) onPulsePress(i);
+        }
+        for (uint8_t i = 0; i < RC_LVL_COUNT; i++) {
+            if (ev.changed[i]) onLevelChange(i, ev.value[i]);
         }
     }
 
-    // Front light (channel 6), on an RC change only
-    const int8_t rcLight = vcmdRcSwitch(mavlink_.getChannel(ServoChannelConfig::FRONT_LIGHT));
-    if (rc_.light.step(rcLight)) {
-        relayController_.setFrontLight(rcLight == 1);
+    // Pending level-remote gear: retried every loop until the engine runs and setGear() accepts
+    // (today's retry, owner decision D-E); replaced by a later switch change, cancelled by an
+    // accepted GCS gear / pulse press and by a baseline.
+    if (remotes_.gearPending && isEngineRunning()) {
+        const TransmissionController::Gear gear = vcmdGearToTrans(remotes_.pendingGear);
+        bool accepted = transmission_.setGear(gear);
+        if (accepted || transmission_.getTargetGear() == gear) {
+            remotes_.gearDone();
+            Debug::printfFeature(DebugFeature::VEHICLE, "[RC] switch gear %s applied\n",
+                                 transmission_.getGearName(gear));
+        }
+        // If not accepted (e.g. speed interlock), the gear stays pending → retry next loop
+    }
+}
+
+void VehicleController::onPulsePress(uint8_t button) {
+    const bool relaysOk = relayController_.isAvailable();
+    switch (button) {
+        case RC_BTN_GEAR: {
+            // Toggle from the DESTINATION gear: L → R, R → L, N → L, H → R, UNKNOWN → L. Same
+            // interlock as a GCS gear under MAVLink control; a refused press is DROPPED.
+            const TransmissionController::Gear dest = transmission_.getDestinationGear();
+            const TransmissionController::Gear gear = vcmdGearToTrans(rcGearToggleTarget(transToVcmdGear(dest)));
+            VcmdGearInputs in;
+            in.underMavlink = isUnderMavlinkControl();
+            in.engineRunning = isEngineRunning();
+            in.transInitialised = transmission_.isInitialised();
+            in.alreadyAtTarget = in.transInitialised && dest == gear;
+            in.speedOk = transmission_.canChangeGear(gear);
+            bool doSet = false;
+            VehicleCmdOutcome o = vcmdGearDecide(in, doSet);
+            if (doSet && !transmission_.setGear(gear) && transmission_.getTargetGear() != gear) {
+                o = vcmdFailed();   // defensive: setGear() refused for a reason not checked above
+            }
+            if (o.result == VehicleCmdResult::ACCEPTED) {
+                remotes_.onGearAccepted();   // supersedes a pending level gear
+                Debug::printfFeature(DebugFeature::VEHICLE, "[RC] gear press -> %s\n",
+                                     transmission_.getGearName(gear));
+            } else {
+                Debug::printfFeature(DebugFeature::VEHICLE, "[RC] gear press dropped (reason %u)\n",
+                                     (unsigned)o.reason);
+            }
+            break;
+        }
+        case RC_BTN_IGNITION: {
+            if (!relaysOk) {
+                Debug::printlnFeature(DebugFeature::VEHICLE, "[RC] ignition press dropped (relays unavailable)");
+                break;
+            }
+            if (rcIgnitionIsOn((uint8_t)relayController_.getIgnitionState(), relayController_.isCrankPending())) {
+                // ON (IGNITION, CRANKING, or the pre-crank dwell) → OFF; aborts a dwell / crank.
+                Debug::printlnFeature(DebugFeature::VEHICLE, "[RC] ignition press -> OFF");
+                ignitionOffAndPersist();
+                break;
+            }
+            VcmdIgnAction action = VcmdIgnAction::NONE;
+            vcmdIgnitionDecide(VCMD_IGN_ON, isUnderMavlinkControl(), relaysOk, isEngineRunning(), action);
+            if (action == VcmdIgnAction::CRANK) {
+                Debug::printfFeature(DebugFeature::VEHICLE, "[RC] ignition press -> ON, arming pre-crank dwell (%u ms)\n",
+                                     (unsigned)crankDwellMs_);
+                relayController_.requestCrank();
+            } else if (action == VcmdIgnAction::IGNITION_NO_CRANK) {
+                Debug::printlnFeature(DebugFeature::VEHICLE, "[RC] ignition press -> ON (engine running, no crank)");
+                relayController_.setIgnitionState(RelayController::IgnitionState::IGNITION);
+            } else {
+                Debug::printlnFeature(DebugFeature::VEHICLE, "[RC] ignition press dropped");
+            }
+            break;
+        }
+        case RC_BTN_ARM: {
+            // The ESP32 applies no interlock of its own: the autopilot's arming checks decide.
+            bool known = false;
+            const bool armed = mavlink_.isAutopilotArmed(known);
+            if (!known) {
+                Debug::printlnFeature(DebugFeature::VEHICLE, "[RC] arm press dropped (autopilot armed state unknown)");
+            } else if (!mavlink_.requestArmDisarm(!armed)) {
+                Debug::printfFeature(DebugFeature::VEHICLE, "[RC] %s press dropped (busy / no autopilot)\n",
+                                     armed ? "disarm" : "arm");
+            } else {
+                Debug::printfFeature(DebugFeature::VEHICLE, "[RC] arm press -> %s requested\n",
+                                     armed ? "DISARM" : "ARM");
+            }
+            break;
+        }
+        case RC_BTN_LIGHT:
+            if (!relaysOk) {
+                Debug::printlnFeature(DebugFeature::VEHICLE, "[RC] light press dropped (relays unavailable)");
+                break;
+            }
+            relayController_.setFrontLight(!relayController_.getFrontLight());
+            Debug::printfFeature(DebugFeature::VEHICLE, "[RC] light press -> %s\n",
+                                 relayController_.getFrontLight() ? "ON" : "OFF");
+            break;
+        default:
+            break;
+    }
+}
+
+void VehicleController::onLevelChange(uint8_t level, int8_t pos) {
+    switch (level) {
+        case RC_LVL_GEAR:
+            // Already the pending level gear (RcRemoteState::step()); applied in processRemoteInputs().
+            Debug::printfFeature(DebugFeature::VEHICLE, "[RC] switch gear -> %s (pending)\n",
+                                 transmission_.getGearName(vcmdGearToTrans(pos)));
+            break;
+        case RC_LVL_IGNITION:
+            // Cranking is sequenced inside RelayController, which enforces a pre-crank dwell: the
+            // starter (R2) does not engage until the ignition/ECU line (R1) has been powered for
+            // the configured pre-crank dwell (NVS "crank"/dwell_ms, set from the web, default
+            // ACC_PRECRANK_DWELL_MS; immediately if R1 was already up that long).
+            if (pos == VCMD_IGN_OFF) {
+                Debug::printlnFeature(DebugFeature::VEHICLE, "[RC] switch ignition -> OFF");
+                ignitionOffAndPersist();
+            } else if (pos == VCMD_IGN_ACC) {
+                Debug::printlnFeature(DebugFeature::VEHICLE, "[RC] switch ignition -> ACC");
+                relayController_.setIgnitionState(RelayController::IgnitionState::ACC);
+            } else {
+                // A confirmed change to ON arms the dwell-gated auto-crank; RelayController::update()
+                // suppresses it while the engine runs.
+                Debug::printfFeature(DebugFeature::VEHICLE, "[RC] switch ignition -> ON, arming pre-crank dwell (%u ms)\n",
+                                     (unsigned)crankDwellMs_);
+                relayController_.requestCrank();
+            }
+            break;
+        case RC_LVL_LIGHT:
+            Debug::printfFeature(DebugFeature::VEHICLE, "[RC] switch light -> %s\n", pos == 1 ? "ON" : "OFF");
+            relayController_.setFrontLight(pos == 1);
+            break;
+        default:
+            break;
+    }
+}
+
+void VehicleController::journalRemoteEvents() {
+    const RcRemoteKind k = getRcRemoteKind();
+    if (k != journalRcKind_) {
+        Debug::printfFeature(DebugFeature::VEHICLE, "[RC] active remote: %s -> %s (n=%u)\n",
+                             rcRemoteToken(journalRcKind_), rcRemoteToken(k), (unsigned)mavlink_.getRcChancount());
+        EventJournal::log(JSrc::SRC, JLvl::I, "rc_remote", "from=%s to=%s n=%u",
+                          rcRemoteToken(journalRcKind_), rcRemoteToken(k), (unsigned)mavlink_.getRcChancount());
+        journalRcKind_ = k;
+    }
+    ApCmdOutcome r;
+    if (mavlink_.consumeArmResult(r)) {
+        EventJournal::log(JSrc::SRC, r.result == ApCmdResult::ACCEPTED ? JLvl::I : JLvl::W, "ap_arm",
+                          "req=%s result=%s tries=%u", r.token ? "arm" : "disarm",
+                          apCmdResultToken(r.result), (unsigned)r.tries);
     }
 }
 
@@ -1011,7 +1182,7 @@ VehicleCmdOutcome VehicleController::executeVehicleCommand(VehicleCmdFunction fn
                 }
             }
             if (o.result == VehicleCmdResult::ACCEPTED) {
-                rc_.onGcsGearAccepted();   // last change wins over a pending RC gear
+                remotes_.onGearAccepted();   // last change wins over a pending level-remote gear
             }
             Debug::printfFeature(DebugFeature::VEHICLE, "[GCS] Gear %s: result %u reason %u\n",
                                  transmission_.getGearName(gear), (unsigned)o.result, (unsigned)o.reason);

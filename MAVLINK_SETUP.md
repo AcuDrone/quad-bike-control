@@ -66,14 +66,26 @@ Non-inverted, no inverter circuit (unlike SBUS).
 | `VISO_DELAY_MS` | `10` (default) → tune toward ~150 | same | Measurement lag. The hall speed is a window average: ~100 ms at speed, stretching toward ~1 s at a crawl. Tune against `XKF3 IVN/IVE` innovations and record the final value here |
 | `VISO_POS_X` / `_Y` / `_Z` | rear-hub lever arm (m) | same | Measuring wheel relative to the IMU, body frame |
 | `VISO_ORIENT` | `0` (`ROTATION_NONE`) | same | The firmware already emits body-frame-forward; `VISO_ORIENT` **is** applied on this path, so a non-zero value would silently rotate the measurement |
+| `RC_OPTIONS` | **bit 10 set** (multiple receiver support) — since 1.6.4 | same | Lets ArduPilot switch between the DS-650 (PPM) and the TX12 (CRSF) receivers. Without it ArduPilot locks onto the first RC protocol it detects and stays on it until reboot. Record the vehicle's current value before changing it; add bit 10 (`+1024`) to it |
+| `RC5_OPTION` | **`0`** — since 1.6.4 | same | The DS-650 CH5 button arms / disarms **through the ESP32** (it toggles, a level option would see a pulse). Any arm option on CH5 must be removed |
+| `RC11_OPTION` | **`153`** (ArmDisarm) — since 1.6.4 | same | The TX12 CH11 switch arms / disarms the autopilot directly; the ESP32 does not read CH11 |
+| `MAVn_RC_CHAN` (`SRn_RC_CHAN` on firmware before 4.7) for the ESP32 port (`SERIAL2` → `MAV2_` / `SR2_`) | `25` Hz — since 1.6.4 | same | Rate of the RC_CHANNELS group (`SERVO_OUTPUT_RAW`, `RC_CHANNELS`). The ESP32 also requests both streams itself (see "Requests toward the autopilot"); the parameter is the fallback when the autopilot ignores the requests |
+| `SYSID_ENFORCE` / `MAV_GCS_SYSID` | leave `SYSID_ENFORCE = 0`, or allow system id `1` | same | The arm / disarm command of the DS-650 CH5 comes from **1/25** (this component). With `SYSID_ENFORCE = 1` and `MAV_GCS_SYSID` ≠ 1 the autopilot ignores it (the ESP32 then logs `TIMEOUT`) — bench task 8.4 |
 
 **Not applicable to the delta path**, verified by reading
 `AP_VisualOdom_Backend::handle_vision_position_delta_msg` in ArduPilot-4.7: `VISO_QUAL_MIN` (the
 delta handler does no quality gating), `VISO_VEL_M_NSE` (read only by
 `handle_vision_speed_estimate`) and `VISO_SCALE` (only by `handle_pose_estimate`).
 
-No stream-rate parameter is needed: the ESP32 requests its one inbound stream itself (see
-"Requests toward the autopilot"). If the autopilot ignores both request forms, set `SRx_RC_CHAN`.
+No stream-rate parameter is strictly needed: the ESP32 requests its two inbound streams
+(`SERVO_OUTPUT_RAW`, `RC_CHANNELS`) itself (see "Requests toward the autopilot"). If the autopilot
+ignores the request forms, set `MAVn_RC_CHAN` / `SRx_RC_CHAN` (row above).
+
+> ⚠ **ELRS fail-safe mode (TX12 receiver).** Since 1.6.4 the TX12's CH9 / CH10 / CH12 are switch
+> **levels** read from `RC_CHANNELS`. The receiver's fail-safe must be **"no pulses"** (or hold),
+> never **preset values**: a preset that moves CH10 from ON to OFF while `chancount` stays 16 is a
+> real switch change and switches the ignition off. Bench task 8.3 checks what the autopilot reports
+> on an ELRS loss.
 
 ### `MANUAL_OPTIONS = 0` — required, and why
 
@@ -144,23 +156,141 @@ web telemetry JSON with its base and source, and as a `[STEER] Speed scale: …`
 
 ## Servo function mapping
 
-The ESP32 reads command channels from `SERVO_OUTPUT_RAW.servoN_raw`. ArduPilot's `SERVOn_FUNCTION`
-outputs must align with these indices (see `ServoChannelConfig` in `include/Constants.h`):
+The ESP32 reads its **command** channels from `SERVO_OUTPUT_RAW.servoN_raw` (see
+`ServoChannelConfig` in `include/Constants.h`). Since firmware **1.6.4** only servo 1 and 2 drive
+anything:
 
 | Servo output | Function | Value range (µs) |
 |--------------|----------|------------------|
-| `servo1_raw` | Steering | 1000–2000 (1500 = center) |
-| `servo2_raw` | Throttle / Brake (combined) | >1500 = throttle, <1500 = brake |
-| `servo3_raw` | Transmission | R <1200, N 1201–1520, L >1520 |
-| `servo4_raw` | Ignition | OFF <1200, ACC 1201–1520, IGNITION >1520 |
-| `servo6_raw` | Front light | >1520 = ON |
-| `servo7_raw` | Unused since 1.5.34 (was the front-wheel lock until 1.5.33) | decoded and shown on the web page, drives nothing |
+| `servo1_raw` | Steering | 1000–2000 (1500 = center), clamped to 1100–1900 |
+| `servo2_raw` | Throttle / Brake (combined) | >1500 = throttle, <1500 = brake, clamped to 1100–1900 |
+| `servo3_raw` … `servo8_raw` | Unused — decoded and shown on the web page (rows "Ch3" … "Ch8"), drive nothing | — |
 
-(Channels 5, 7 and 8 are intentionally unused: decoded and reported, they drive nothing. Since
-1.5.34 the lock is set only by the web `set_wheel_lock` command and the GCS diff-lock command.)
+Up to 1.6.3 servo 3 / 4 / 6 were gear / ignition / headlight (and servo 7 the front-wheel lock
+until 1.5.33). **BREAKING in 1.6.4:** an autopilot that still maps gear / ignition / light to
+`SERVOn_FUNCTION` outputs 3 / 4 / 6 loses those RC functions; they now come from the remote buttons
+and switches in `RC_CHANNELS` (next section) and from the GCS commands. `SERVO_OUTPUT_RAW` stays the
+command stream: its freshness alone decides `isSignalValid()`, the input source and the fail-safe.
 
-Channels as listed since firmware 1.1.0. Since 1.5.30 channels 3, 4 and 6 (and 7 until 1.5.33)
-are applied only when their value changes (see "RC and GCS: last change wins").
+## Remote buttons and switches (`RC_CHANNELS`)
+
+Since firmware **1.6.4** (change `add-rc-channels-remote-buttons`), on both vehicles. Gear,
+ignition, arm and headlight come from the autopilot's `RC_CHANNELS` (#65), the receiver channels
+**before** any mixing, so a remote hand-over or a link loss can no longer look like a switch move.
+
+### Channel plan
+
+| Source | Steering / throttle | Gear | Ignition | Arm | Headlight |
+|---|---|---|---|---|---|
+| QGC (joystick) | CH1 / CH2 override | `MAV_CMD_USER_2` fn 1 | fn 2 | to the autopilot (QGC) | fn 3 |
+| HotRC DS-650 (PPM encoder, 6 ch) | CH1 / CH2 | **CH3 button** | **CH4 button** | **CH5 button** (via the ESP32) | **CH6 button** |
+| RadioMaster TX12 (ELRS / CRSF, 16 ch) | CH1 / CH2 | **CH9 level** | **CH10 level** | CH11 — autopilot `RC11_OPTION=153`, **not read** by the ESP32 | **CH12 level** |
+
+Steering and throttle still come from `SERVO_OUTPUT_RAW` servo 1 / 2 (the autopilot's output of
+CH1 / CH2). A DS-650 button reads 2000 µs pressed and 1000 µs at rest; the TX12 holds CH3–CH6 at a
+constant 1000 µs. The channel numbers are `RcChannelConfig` in `include/Constants.h`; the decisions
+are in `include/RcRemoteLaw.h` (native tests `test/test_rc_remote_law`).
+
+### Stream, validity and the active remote
+
+- `RC_CHANNELS` is accepted **only from the learned autopilot** (sysid / compid); before it is
+  learned, and from any other sender, it is dropped. Values are stored **raw** (no 1100–1900 clamp).
+- A value outside **880–2160 µs** (`RC_CHANNEL_VALID_MIN_US` / `_MAX_US`; including `0` and `65535`
+  = "no RC input") is **absent**: it is never a position and changes nothing.
+- The stream is **fresh** while a message arrived within `RC_CHANNELS_TIMEOUT_MS` (**500 ms**). Not
+  fresh → every button and switch is inert; steering and throttle keep working from
+  `SERVO_OUTPUT_RAW`. `RC_CHANNELS` freshness never affects the input source or the fail-safe.
+- Active remote from `chancount` (one constant, `RC_REMOTE_LEVEL_MIN_CHANCOUNT` = **9**):
+  `0` → none, `1..8` → **pulse remote** (DS-650), `≥ 9` → **level remote** (TX12). Not fresh → none.
+  Only the active remote's decoder runs. (The 6 / 16 counts are unverified — bench task 8.1.)
+- The decoders consume one step per **new** `RC_CHANNELS` message (≈ 40 ms at 25 Hz), not per loop.
+
+### Baseline: no action on hand-over, link loss, fail-safe or web return
+
+A **baseline** stores the next sample's values and causes **no action**. It is taken:
+- at boot (first sample);
+- on every change of the active remote (incl. none → a remote, TX12 ↔ DS-650);
+- on the first sample after `RC_CHANNELS` was not fresh;
+- on the first sample after any loop in which MAVLink was **not** in control: after a fail-safe,
+  after web-portal control, and while the `SERVO_OUTPUT_RAW` stream was stale.
+
+A baseline also clears the pending TX12 gear and every confirmation counter. So a switch left in ON
+does **not** crank the starter after boot, a fail-safe or a web session (before 1.6.4 it did — the
+"re-sync"). A DS-650 button held (or frozen at 2000 µs by a link loss) at a baseline needs a
+confirmed release before its next press counts.
+
+### Pulse remote (DS-650) — buttons, one toggle per press
+
+Pressed = above `RC_BUTTON_THRESHOLD_US` (**1520 µs**). A level counts only after
+`RC_BUTTON_CONFIRM_SAMPLES` (**2**) consecutive samples (bench task 8.6). A **press** is the confirmed
+change released → pressed; the release, the hold time and the press length do nothing (no hold
+actions). An absent sample neither confirms nor resets the confirmed level.
+
+| Button | Action per press |
+|---|---|
+| CH3 gear | from the transmission's destination gear: **L → R**, **R → L**, **N → L**, **H → R**, unknown → L. Same interlock as a GCS gear under MAVLink control (engine running and transmission initialised, then the speed interlock: R / L refused above 1.4 m/s). A refused press is **dropped** (logged `[RC] gear press dropped (reason N)`), never remembered; an accepted one cancels a pending TX12 gear |
+| CH4 ignition | ON (IGNITION, CRANKING, or ACC during the pre-crank delay) → **OFF** (counters persisted; a delay / crank is aborted). OFF or ACC → **ON** with the auto-crank (pre-crank delay, then the starter; no crank when the engine already runs). Relay board unavailable → dropped |
+| CH5 arm | autopilot armed (heartbeat `base_mode` bit 7) → **DISARM**, disarmed → **ARM**, sent by the ESP32 (see "Outbound arm / disarm" below). Armed state unknown (no heartbeat) or a request still outstanding → dropped |
+| CH6 headlight | toggles the headlight. Relay board unavailable → dropped |
+
+N, H and ACC cannot be selected from the DS-650 — by design.
+
+### Level remote (TX12) — switches, act on a change only
+
+Bands (unchanged from the servo-output era, identical on both vehicles; `include/Constants.h`):
+
+| Channel | Positions (µs) |
+|---|---|
+| CH9 gear | **L 880–1306**, N 1307–1733, R 1734–2160 (L at low PWM). The remote never selects H |
+| CH10 ignition | OFF 880–1200, ACC 1201–1520, ON 1521–2160 |
+| CH12 headlight | ON above 1520 |
+
+A position acts only when it **differs** from the stored one and was read on
+`RC_SWITCH_CONFIRM_SAMPLES` (**2**) consecutive samples — this filters the middle position a
+3-position switch passes on its way L ↔ R. A stable level never re-applies. The first valid
+position after a baseline, or after the channel was absent at the baseline, is stored without
+action.
+
+- **CH9 gear**: the new position becomes the **pending** gear, applied once the engine runs and the
+  transmission accepts it (engine stopped / speed interlock → it waits); a later change replaces
+  it; an accepted GCS gear, an accepted DS-650 gear press and a baseline cancel it.
+- **CH10 ignition**: OFF → ignition off (counters persisted); ACC → ACC; ON → auto-crank
+  (suppressed while the engine runs).
+- **CH12 headlight**: on / off as decoded.
+
+### Outbound arm / disarm (DS-650 CH5)
+
+`COMMAND_LONG` `MAV_CMD_COMPONENT_ARM_DISARM` (400) from **1/25** to the learned autopilot,
+`param1` = 1 (arm) / 0 (disarm), `param2` = 0 — the force-arm magic (21196) is **never** sent; the
+autopilot's own arming checks decide, the ESP32 adds no interlock. Tracked through `COMMAND_ACK`
+(`include/AutopilotCommandLaw.h`, native tests `test/test_ap_command_law`):
+
+- one request at a time — a press while one is outstanding is dropped;
+- an ACK matches when it comes from the learned autopilot, `command` = 400, and
+  `target_system` / `target_component` are 0 / 0 or exactly 1 / 25;
+- `ACCEPTED` → done; `DENIED`, `TEMPORARILY_REJECTED`, `FAILED`, `UNSUPPORTED`, `CANCELLED` → done,
+  **no retry**; `IN_PROGRESS` → keep waiting (per-attempt timer restarts), at most
+  `MAVLINK_AP_CMD_IN_PROGRESS_MAX_MS` (3000 ms) in total;
+- no matching ACK within `MAVLINK_AP_CMD_ACK_TIMEOUT_MS` (**500 ms**) → resend with `confirmation`
+  +1, at most `MAVLINK_AP_CMD_MAX_ATTEMPTS` (**3**) sends; then, or on a link loss, done `TIMEOUT`
+  (1500 ms after the first send when nothing answers);
+- every end: one serial line `[MAV] ARM_DISARM <arm|disarm> -> <RESULT> tries=<n>` and one journal
+  line `SRC I|W ap_arm req=<arm|disarm> result=<accepted|denied|temp_rejected|failed|unsupported|cancelled|timeout> tries=<n>`.
+
+The ESP32 **never** arms or disarms on its own: when every remote is lost it does nothing about the
+armed state, which stays with the autopilot's fail-safe. QGC and the TX12 CH11 keep arming the
+autopilot directly.
+
+### Journal and web
+
+- `SRC I rc_remote from=<none|pulse|level> to=<none|pulse|level> n=<chancount>` on every change of
+  the active remote (also to / from none when the stream goes stale or returns). Presses, switch
+  changes, dropped presses and baselines are serial-log only (`[RC] …`, debug feature `VEHICLE`).
+- Web, card "MAVLink Command Channels": one status line "DS-650 / TX12 / none · n=… · … Hz · … ms ·
+  armed: yes / no / ?" (greyed while the stream is not fresh); telemetry `rc_remote` (0 none,
+  1 pulse, 2 level), `rc_chancount`, `rc_fresh`, `rc_rate`, `rc_age`, `ap_armed` (1 / 0 / −1).
+- Serial, 1 Hz: `[MAV] ch S:… T:… rc n=<chancount> fresh=<Y|N> rate:…Hz 3:… 4:… 5:… 6:… 9:… 10:… 12:…`
+  (raw µs).
 
 ## Vehicle state reported back to the autopilot
 
@@ -767,6 +897,12 @@ and the ESP32 can never answer for the Pixhawk. The ACK goes back to the **reque
 | `MAV_CMD_USER_2` (31011) | see "Vehicle commands (`MAV_CMD_USER_2`)" below | gear / ignition / headlight / diff lock / handbrake / headlight washer / queries |
 | Any other command | `MAV_RESULT_UNSUPPORTED` (3) | nothing changes; the command id and the requester are logged |
 
+**Inbound `COMMAND_ACK` (since 1.6.4).** The ESP32 itself sends one command — the DS-650 CH5
+`MAV_CMD_COMPONENT_ARM_DISARM` to the autopilot (see "Remote buttons and switches" → "Outbound arm
+/ disarm") — and matches the autopilot's `COMMAND_ACK` for it (sender = learned autopilot,
+`command` 400, target 0/0 or 1/25). Inbound command handling (strict addressing, `MAV_CMD_USER_1`
+/ `MAV_CMD_USER_2`) is unchanged.
+
 The transport only **latches** the request (`tripResetPending_`); the vehicle layer consumes it via
 `consumeTripResetRequest()`, because the transport must not hold a `SpeedSensor&`. `ACCEPTED`
 therefore means "accepted for execution", not "already done". Both trip counters are cleared inside
@@ -777,7 +913,9 @@ cannot be reset by any means.**
 
 Since firmware 1.5.30 (change `add-gcs-vehicle-commands`) the ground station (Mission Planner
 plugin, QGC fork, steering-wheel buttons) commands gear, ignition, headlight, diff lock, — on the
-buggy — the handbrake and, since 1.6.3, the headlight washer directly on the ESP32. ARM/DISARM goes to the autopilot (comp 1), not here.
+buggy — the handbrake and, since 1.6.3, the headlight washer directly on the ESP32. ARM/DISARM from
+the GCS goes to the autopilot (comp 1), not here (the DS-650 CH5 arm button is sent **by** the ESP32
+since 1.6.4 — see "Remote buttons and switches").
 The ESP32 is the arbiter of every interlock and answers each command with one `COMMAND_ACK`.
 
 `COMMAND_LONG` `MAV_CMD_USER_2` (31011), addressed **exactly** to 1/25 (strict addressing as above;
@@ -813,7 +951,7 @@ web control latched while RC is valid) or the `SERVO_OUTPUT_RAW` stream is stale
 - **Gear**: reason 3 when not under MAVLink control; reason 1 when the engine is not running (the
   command is not remembered); `ACCEPTED` without movement when already there; reason 2 when the
   transmission's speed interlock refuses — R / H / L above 1.4 m/s; **N is accepted at any speed**,
-  exactly as the RC switch. H is allowed (RC cannot select it). The handbrake does not block gears.
+  exactly as the RC switch. H is allowed (the remotes cannot select it). The handbrake does not block gears.
 - **Ignition**: OFF always accepted (engine kill: also in fail-safe, web control and while cranking).
   ACC / ON: reason 3 when not under MAVLink control. ON while the engine runs → no re-crank; ON
   otherwise → auto-crank, as a fresh RC ON.
@@ -836,16 +974,27 @@ web control latched while RC is valid) or the `SERVO_OUTPUT_RAW` stream is stale
 
 ### RC and GCS: last change wins
 
-RC channels 3 (gear), 4 (ignition) and 6 (light) are applied only when their decoded value
-**changes** (channel 7, the lock, too until 1.5.33; since 1.5.34 it is not read at all). A value
-outside 880–2160 µs (including 0) is "absent" and is **not** a change: the last state is kept
-(before 1.5.30 an out-of-band channel forced N / OFF / light off / unlock). So a GCS command holds
-until the RC switch is moved. Every time RC comes back in control — at boot, after a fail-safe, and
-on the return from the web portal (web control released, or RC back while a browser is connected)
-— the first valid frame applies all three channels again, including the auto-crank when the
-ignition switch is in ON; the lock is not touched (it keeps the state the web or the GCS left it
-in, and a GCS lock command holds until the next web or GCS lock command). An RC gear requested with
-the engine stopped stays pending until the engine runs; a later accepted GCS gear cancels it.
+The remote buttons and switches (`RC_CHANNELS`, since 1.6.4: DS-650 CH3 / CH4 / CH6, TX12 CH9 /
+CH10 / CH12) and the GCS commands are equal sources; the most recent change wins. Gear, ignition and
+headlight are never re-applied every loop.
+
+- A DS-650 press acts on the vehicle's **current** state (a toggle), so it follows whatever a GCS
+  command set before it (e.g. GCS headlight ON, then a CH6 press → off).
+- A TX12 switch acts only on a confirmed **change** of its position. An absent channel, a missing
+  or stale `RC_CHANNELS`, a remote hand-over and a fail-safe are not changes, so a GCS command holds
+  until the switch is moved.
+- **No re-sync** (changed in 1.6.4): at boot, after a stale `RC_CHANNELS`, on a remote hand-over,
+  after a fail-safe and on the return from the web portal (web control released, or the command
+  stream back while a browser is connected) the first sample is a **baseline** — switch levels are
+  not re-applied and a switch in ON does **not** call the auto-crank. Up to 1.6.3 the first valid
+  frame re-applied gear / ignition / light, including the auto-crank (owner decisions D-A, D-H of
+  `add-gcs-vehicle-commands`, now replaced). The lock is never touched (not a remote function since
+  1.5.34; a GCS lock command holds until the next web or GCS lock command).
+- A TX12 gear change requested with the engine stopped, or refused by the speed interlock, stays
+  pending and is applied once the engine runs and the transmission accepts it; an accepted GCS gear
+  (or DS-650 gear press) cancels it, a rejected one does not; a later switch change replaces it. A
+  DS-650 gear press refused by an interlock is dropped, not kept pending.
+- The remotes never select H.
 
 ### Queries (`param1` = 0)
 
@@ -875,18 +1024,24 @@ pulse, reported as "running"); the next function takes `param1` 7 and bit7.
 
 ## Requests toward the autopilot
 
-All three are addressed to the learned autopilot (`targetSystem_`/`targetComponent_`, from the first
-`HEARTBEAT` carrying `MAV_COMP_ID_AUTOPILOT1`). Apart from `HEARTBEAT`, no other **stream** is
-subscribed: the wheel-odometry message the ESP32 sends is body-frame and needs no autopilot attitude.
+All of them are addressed to the learned autopilot (`targetSystem_`/`targetComponent_`, from the first
+`HEARTBEAT` carrying `MAV_COMP_ID_AUTOPILOT1`). Apart from `HEARTBEAT`, two **streams** are
+subscribed: `SERVO_OUTPUT_RAW` (commands) and, since 1.6.4, `RC_CHANNELS` (remote buttons /
+switches). The wheel-odometry message the ESP32 sends is body-frame and needs no autopilot attitude.
 
 | Message | Fields | Gate |
 |---------|--------|------|
-| `REQUEST_DATA_STREAM` (66) — legacy form, honored on ports where `SET_MESSAGE_INTERVAL` is denied (e.g. SERIAL4/TELEM4) | `req_stream_id` = `MAV_DATA_STREAM_RC_CHANNELS` (3), the group containing `SERVO_OUTPUT_RAW`; `req_message_rate` = `MAVLINK_SERVO_OUTPUT_RATE_HZ` = **25** Hz; `start_stop` = `1` | sent together with the next row: autopilot learned, link up, measured inbound command rate below `MAVLINK_STREAM_MIN_RATE_HZ` (10 Hz), at most once per `MAVLINK_STREAM_REREQUEST_MS` (3 s) |
+| `REQUEST_DATA_STREAM` (66) — legacy form, honored on ports where `SET_MESSAGE_INTERVAL` is denied (e.g. SERIAL4/TELEM4) | `req_stream_id` = `MAV_DATA_STREAM_RC_CHANNELS` (3), the group containing `SERVO_OUTPUT_RAW` and `RC_CHANNELS`; `req_message_rate` = `MAVLINK_SERVO_OUTPUT_RATE_HZ` = **25** Hz; `start_stop` = `1` | sent together with the next two rows: autopilot learned, link up, and either the measured inbound command rate below `MAVLINK_STREAM_MIN_RATE_HZ` (10 Hz) **or** (since 1.6.4) the measured `RC_CHANNELS` rate below `RC_CHANNELS_MIN_RATE_HZ` (10 Hz); at most once per `MAVLINK_STREAM_REREQUEST_MS` (3 s) |
 | `COMMAND_LONG` (76) — `MAV_CMD_SET_MESSAGE_INTERVAL` (511), modern form | `param1` = `MAVLINK_MSG_ID_SERVO_OUTPUT_RAW` = `36`; `param2` = interval µs = `1000000 / 25` = **40000**; `confirmation` and `param3`–`param7` = `0` | same gate |
+| `COMMAND_LONG` (76) — `MAV_CMD_SET_MESSAGE_INTERVAL` (511) for `RC_CHANNELS` — since 1.6.4 | `param1` = `MAVLINK_MSG_ID_RC_CHANNELS` = `65`; `param2` = `1000000 / MAVLINK_RC_CHANNELS_RATE_HZ` (25) = **40000** µs; `confirmation` and `param3`–`param7` = `0` | same gate |
+| `COMMAND_LONG` (76) — `MAV_CMD_COMPONENT_ARM_DISARM` (400) — since 1.6.4 | `param1` 1 arm / 0 disarm, `param2` 0 (never the force magic), `param3`–`param7` 0; `confirmation` 0, +1 per resend | only on a DS-650 CH5 press with the armed state known; tracked through `COMMAND_ACK` (see "Outbound arm / disarm") |
 | `PARAM_REQUEST_READ` (20) — the read-only `SPEED_MAX` subscription | `param_id` = `"SPEED_MAX"` (`MAVLINK_PARAM_SPEED_MAX_ID`); `param_index` = `-1` ("look it up by name" — the index is not stable across firmware builds and must never be hard-coded) | first request `MAVLINK_PARAM_FIRST_DELAY_MS` (1 s) after the autopilot is learned, then every `MAVLINK_PARAM_POLL_MS` (5 s), **for ever** — the poll *is* the change detector |
 
-Once the stream is healthy the requests stop; an autopilot reboot restarts them automatically. The
-inbound `COMMAND_ACK` for `SET_MESSAGE_INTERVAL` is decoded and logged only.
+Once both streams are healthy the requests stop; an autopilot reboot restarts them automatically.
+A port that never delivers `RC_CHANNELS` makes the three stream requests repeat every 3 s — two
+short frames, harmless, and visible in the `[MAV] Requested …` log line, which prints both measured
+rates. The inbound `COMMAND_ACK` for `SET_MESSAGE_INTERVAL` is decoded and logged only; the one for
+`MAV_CMD_COMPONENT_ARM_DISARM` feeds the arm / disarm tracker.
 
 ## Autopilot speed limit (`SPEED_MAX`)
 
@@ -1012,6 +1167,11 @@ the autopilot is in **MANUAL** (or its mode is unknown/stale). `STEER_MODE` = 1 
 - No `SERVO_OUTPUT_RAW` for `MAVLINK_CMD_TIMEOUT_MS` (500 ms) → commands invalid → vehicle enters
   fail-safe (center steering, idle throttle, NEUTRAL, parking brake).
 - No autopilot `HEARTBEAT` for `MAVLINK_HEARTBEAT_TIMEOUT_MS` (3000 ms) → link down.
+- `RC_CHANNELS` stale (500 ms) → no fail-safe: only the remote buttons / switches go inert.
+- **Recovery re-applies nothing** (since 1.6.4): the first `RC_CHANNELS` sample after a fail-safe is
+  a baseline — gear, ignition and headlight keep their state, a TX12 ignition switch left in ON does
+  not crank. Move the switch (TX12) or press the button (DS-650) to act.
+- The ESP32 takes no arm / disarm action on any loss; that stays with the autopilot's fail-safe.
 
 ## Conventions
 

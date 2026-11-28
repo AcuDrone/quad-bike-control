@@ -162,133 +162,8 @@ static void test_light_and_lock() {
     TEST_ASSERT_EQUAL((int)VehicleCmdResult::FAILED, (int)vcmdLockDecide(true, false).result);
 }
 
-// ---- RC decode and last change wins ---------------------------------------------------------
-
-static void test_rc_decode() {
-    TEST_ASSERT_EQUAL(VCMD_RC_ABSENT, vcmdRcGear(0));
-    TEST_ASSERT_EQUAL(VCMD_RC_ABSENT, vcmdRcGear(879));
-    TEST_ASSERT_EQUAL(VCMD_RC_ABSENT, vcmdRcGear(2161));
-    TEST_ASSERT_EQUAL(VCMD_GEAR_L, vcmdRcGear(880));
-    TEST_ASSERT_EQUAL(VCMD_GEAR_L, vcmdRcGear(1306));
-    TEST_ASSERT_EQUAL(VCMD_GEAR_N, vcmdRcGear(1307));
-    TEST_ASSERT_EQUAL(VCMD_GEAR_N, vcmdRcGear(1733));
-    TEST_ASSERT_EQUAL(VCMD_GEAR_R, vcmdRcGear(1734));
-    TEST_ASSERT_EQUAL(VCMD_GEAR_R, vcmdRcGear(2160));
-    TEST_ASSERT_EQUAL(VCMD_IGN_OFF, vcmdRcIgnition(1200));
-    TEST_ASSERT_EQUAL(VCMD_IGN_ACC, vcmdRcIgnition(1201));
-    TEST_ASSERT_EQUAL(VCMD_IGN_ACC, vcmdRcIgnition(1520));
-    TEST_ASSERT_EQUAL(VCMD_IGN_ON, vcmdRcIgnition(1521));
-    TEST_ASSERT_EQUAL(VCMD_RC_ABSENT, vcmdRcIgnition(870));
-    TEST_ASSERT_EQUAL(0, vcmdRcSwitch(1520));
-    TEST_ASSERT_EQUAL(1, vcmdRcSwitch(1521));
-    TEST_ASSERT_EQUAL(VCMD_RC_ABSENT, vcmdRcSwitch(2170));
-}
-
-static void test_command_holds_against_constant_rc() {
-    RcEdge light;
-    bool state = false;   // vehicle headlight
-    if (light.step(vcmdRcSwitch(1100))) state = false;   // first frame: OFF applied
-    state = true;                                        // GCS headlight ON accepted
-    for (int i = 0; i < 50; i++) {
-        if (light.step(vcmdRcSwitch(1100))) state = false;
-    }
-    TEST_ASSERT_TRUE(state);
-}
-
-static void test_rc_edge_wins() {
-    RcEdge light;   // CH6 headlight (the lock is not an RC function since 1.5.34)
-    bool state = false;
-    TEST_ASSERT_TRUE(light.step(vcmdRcSwitch(1100)));
-    state = true;   // GCS headlight ON
-    if (light.step(vcmdRcSwitch(1900))) state = true;
-    TEST_ASSERT_TRUE(state);
-    if (light.step(vcmdRcSwitch(1100))) state = false;
-    TEST_ASSERT_FALSE(state);
-}
-
-static void test_rc_absent_is_not_a_change() {
-    RcEdge ign;
-    TEST_ASSERT_TRUE(ign.step(vcmdRcIgnition(1000)));    // OFF
-    // GCS ON accepted meanwhile; the channel then disappears and returns to the same value
-    TEST_ASSERT_FALSE(ign.step(vcmdRcIgnition(0)));
-    TEST_ASSERT_FALSE(ign.step(vcmdRcIgnition(870)));
-    TEST_ASSERT_FALSE(ign.step(vcmdRcIgnition(2170)));
-    TEST_ASSERT_FALSE(ign.step(vcmdRcIgnition(1000)));
-    // Absent from the start: nothing applied until the first in-band value
-    RcEdge fresh;
-    TEST_ASSERT_FALSE(fresh.step(vcmdRcIgnition(0)));
-    TEST_ASSERT_TRUE(fresh.step(vcmdRcIgnition(1600)));
-}
-
-// Boot, fail-safe exit and WEB → MAVLINK (web control released, or RC back with a browser
-// connected) are the same re-sync: every RC value set before (gear, ignition, light) is applied
-// again, overwriting a GCS / web command given meanwhile (owner decisions D-A, D-H). The lock is
-// not an RC function (since 1.5.34) and is not re-synced.
-static void test_resync_every_cause() {
-    const char* causes[] = {"boot", "failsafe exit", "web released", "rc back with browser"};
-    for (int c = 0; c < 4; c++) {
-        VcmdRcState rc;
-        if (c > 0) {
-            // RC was in control before: values stored, nothing pending
-            rc.stepGear(vcmdRcGear(1000));
-            rc.gearDone();
-            rc.ignition.step(vcmdRcIgnition(1700));
-            rc.light.step(vcmdRcSwitch(1100));
-            // Same values again → no change while in control
-            TEST_ASSERT_FALSE_MESSAGE(rc.ignition.step(vcmdRcIgnition(1700)), causes[c]);
-            // Not in control for a while (fail-safe or web portal): resync every such loop
-            rc.resync();
-            rc.resync();
-        }
-        // GCS / web set the light on and the ignition off meanwhile; RC is back, unchanged
-        TEST_ASSERT_TRUE_MESSAGE(rc.stepGear(vcmdRcGear(1000)), causes[c]);
-        TEST_ASSERT_TRUE_MESSAGE(rc.gearPending, causes[c]);
-        TEST_ASSERT_EQUAL_MESSAGE(VCMD_GEAR_L, rc.pendingGear, causes[c]);
-        TEST_ASSERT_TRUE_MESSAGE(rc.ignition.step(vcmdRcIgnition(1700)), causes[c]);   // → requestCrank()
-        TEST_ASSERT_TRUE_MESSAGE(rc.light.step(vcmdRcSwitch(1100)), causes[c]);        // light off again
-        // ...and then edge-only again
-        TEST_ASSERT_FALSE_MESSAGE(rc.light.step(vcmdRcSwitch(1100)), causes[c]);
-    }
-}
-
-static void test_resync_with_absent_channel() {
-    VcmdRcState rc;
-    rc.light.step(vcmdRcSwitch(1900));
-    rc.resync();
-    TEST_ASSERT_FALSE(rc.light.step(vcmdRcSwitch(0)));   // absent after the re-sync: nothing applied
-    TEST_ASSERT_TRUE(rc.light.step(vcmdRcSwitch(1900))); // first in-band value applies
-}
-
-static void test_pending_rc_gear() {
-    VcmdRcState rc;
-    rc.stepGear(vcmdRcGear(1500));   // N, first frame
-    rc.gearDone();
-    // RC moves to L with the engine stopped → pending
-    TEST_ASSERT_TRUE(rc.stepGear(vcmdRcGear(1000)));
-    TEST_ASSERT_TRUE(rc.gearPending);
-    // A rejected GCS gear does not touch it (the caller only calls onGcsGearAccepted on accept)
-    TEST_ASSERT_TRUE(rc.gearPending);
-    // Constant RC: still pending, no new edge
-    TEST_ASSERT_FALSE(rc.stepGear(vcmdRcGear(1000)));
-    TEST_ASSERT_TRUE(rc.gearPending);
-    // An accepted GCS gear cancels it
-    rc.onGcsGearAccepted();
-    TEST_ASSERT_FALSE(rc.gearPending);
-    TEST_ASSERT_FALSE(rc.stepGear(vcmdRcGear(1000)));
-    TEST_ASSERT_FALSE(rc.gearPending);
-    // A later RC edge replaces / re-creates it
-    TEST_ASSERT_TRUE(rc.stepGear(vcmdRcGear(1900)));
-    TEST_ASSERT_TRUE(rc.gearPending);
-    TEST_ASSERT_EQUAL(VCMD_GEAR_R, rc.pendingGear);
-    TEST_ASSERT_TRUE(rc.stepGear(vcmdRcGear(1500)));
-    TEST_ASSERT_EQUAL(VCMD_GEAR_N, rc.pendingGear);
-    // Absent channel keeps the pending gear
-    TEST_ASSERT_FALSE(rc.stepGear(vcmdRcGear(0)));
-    TEST_ASSERT_TRUE(rc.gearPending);
-    // Re-sync drops it
-    rc.resync();
-    TEST_ASSERT_FALSE(rc.gearPending);
-}
+// The RC decode and the "last change wins" trackers moved to include/RcRemoteLaw.h in 1.6.4
+// (change add-rc-channels-remote-buttons); their cases live in test/test_rc_remote_law.
 
 // ---- Caps, versions, IGN_STATE --------------------------------------------------------------
 
@@ -397,13 +272,6 @@ int main(int, char**) {
     RUN_TEST(test_gear_interlocks);
     RUN_TEST(test_ignition_interlocks);
     RUN_TEST(test_light_and_lock);
-    RUN_TEST(test_rc_decode);
-    RUN_TEST(test_command_holds_against_constant_rc);
-    RUN_TEST(test_rc_edge_wins);
-    RUN_TEST(test_rc_absent_is_not_a_change);
-    RUN_TEST(test_resync_every_cause);
-    RUN_TEST(test_resync_with_absent_channel);
-    RUN_TEST(test_pending_rc_gear);
     RUN_TEST(test_caps_and_qb_caps);
     RUN_TEST(test_washer_decode);
     RUN_TEST(test_washer_interlocks);

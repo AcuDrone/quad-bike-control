@@ -895,6 +895,10 @@
                             <span data-i18n="lbl_hb_age">HB age:</span> <span id="mav-hb-age">0</span>ms
                         </div>
                     </div>
+                    <div class="telemetry-item" style="grid-column: 1 / -1;">
+                        <div class="telemetry-label" data-i18n="lbl_rc_status">Remote</div>
+                        <div id="rc-remote-line" style="font-size: 0.9em; opacity: 0.5;">--</div>
+                    </div>
                     <div class="telemetry-item">
                         <div class="telemetry-label" data-i18n="lbl_ch1">Ch1 (Steer)</div>
                         <div class="telemetry-value" id="mav-ch1">1500</div>
@@ -904,11 +908,11 @@
                         <div class="telemetry-value" id="mav-ch2">1500</div>
                     </div>
                     <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch3">Ch3 (Gear)</div>
+                        <div class="telemetry-label" data-i18n="lbl_ch3">Ch3</div>
                         <div class="telemetry-value" id="mav-ch3">1500</div>
                     </div>
                     <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch4">Ch4 (Brake)</div>
+                        <div class="telemetry-label" data-i18n="lbl_ch4">Ch4</div>
                         <div class="telemetry-value" id="mav-ch4">1500</div>
                     </div>
                     <div class="telemetry-item">
@@ -916,7 +920,7 @@
                         <div class="telemetry-value" id="mav-ch5">1500</div>
                     </div>
                     <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch6">Ch6 (Light)</div>
+                        <div class="telemetry-label" data-i18n="lbl_ch6">Ch6</div>
                         <div class="telemetry-value" id="mav-ch6">1500</div>
                     </div>
                     <div class="telemetry-item">
@@ -1949,12 +1953,15 @@
                 lbl_link_status: 'Link Status',
                 lbl_link_age: 'Link age:',
                 lbl_hb_age: 'HB age:',
+                lbl_rc_status: 'Remote (RC_CHANNELS)',
+                rc_remote_none: 'none',
+                rc_armed: 'armed',
                 lbl_ch1: 'Ch1 (Steer)',
                 lbl_ch2: 'Ch2 (Thr)',
-                lbl_ch3: 'Ch3 (Gear)',
-                lbl_ch4: 'Ch4 (Brake)',
+                lbl_ch3: 'Ch3',
+                lbl_ch4: 'Ch4',
                 lbl_ch5: 'Ch5',
-                lbl_ch6: 'Ch6 (Light)',
+                lbl_ch6: 'Ch6',
                 lbl_ch7: 'Ch7',
                 lbl_ch8: 'Ch8',
 
@@ -2521,12 +2528,15 @@
                 lbl_link_status: "Стан зв'язку",
                 lbl_link_age: 'Вік лінка:',
                 lbl_hb_age: 'Вік HB:',
+                lbl_rc_status: 'Пульт (RC_CHANNELS)',
+                rc_remote_none: 'немає',
+                rc_armed: 'армовано',
                 lbl_ch1: 'Кан1 (Кермо)',
                 lbl_ch2: 'Кан2 (Дрос.)',
-                lbl_ch3: 'Кан3 (Передача)',
-                lbl_ch4: 'Кан4 (Гальмо)',
+                lbl_ch3: 'Кан3',
+                lbl_ch4: 'Кан4',
                 lbl_ch5: 'Кан5',
-                lbl_ch6: 'Кан6 (Світло)',
+                lbl_ch6: 'Кан6',
                 lbl_ch7: 'Кан7',
                 lbl_ch8: 'Кан8',
 
@@ -3233,6 +3243,20 @@
             document.getElementById('mav-cmd-rate').textContent = (data.mav_cmd_rate || 0).toFixed(1);
             document.getElementById('mav-link-age').textContent = data.mav_link_age || 0;
             document.getElementById('mav-hb-age').textContent = data.mav_heartbeat_age || 0;
+
+            // Remote-control status (RC_CHANNELS): active remote, chancount, rate, age, autopilot
+            // armed state. Status only — greyed while the stream is not fresh.
+            {
+                const rcLine = document.getElementById('rc-remote-line');
+                if (rcLine && data.rc_remote !== undefined) {
+                    const kind = data.rc_remote === 1 ? 'DS-650' : (data.rc_remote === 2 ? 'TX12' : t('rc_remote_none'));
+                    const armed = data.ap_armed === 1 ? t('yes') : (data.ap_armed === 0 ? t('no') : '?');
+                    rcLine.textContent = kind + ' · n=' + (data.rc_chancount || 0) + ' · ' +
+                        (data.rc_rate || 0).toFixed(1) + ' Hz · ' + (data.rc_age || 0) + ' ms · ' +
+                        t('rc_armed') + ': ' + armed;
+                    rcLine.style.opacity = data.rc_fresh ? '1' : '0.5';
+                }
+            }
 
             // Update CAN data
             if (data.can_status === 'connected') {

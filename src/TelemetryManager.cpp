@@ -203,6 +203,18 @@ WebPortal::Telemetry TelemetryManager::collectTelemetry() {
     telemetry.mav_link_age = linkQuality.signalAge;
     telemetry.mav_heartbeat_age = linkQuality.heartbeatAge;
 
+    // Remote-control input state (RC_CHANNELS) — status only
+    telemetry.rc_remote = (uint8_t)vehicleController_.getRcRemoteKind();
+    telemetry.rc_chancount = mavlink_.getRcChancount();
+    telemetry.rc_fresh = mavlink_.isRcChannelsFresh();
+    telemetry.rc_rate = mavlink_.getRcRate();
+    telemetry.rc_age = mavlink_.getRcAgeMs();
+    {
+        bool armedKnown = false;
+        const bool armed = mavlink_.isAutopilotArmed(armedKnown);
+        telemetry.ap_armed = armedKnown ? (armed ? 1 : 0) : -1;
+    }
+
     telemetry.gear_switching = vehicleController_.getTransmission().needsThrottleBoost();
 
     RelayController::IgnitionState ignitionState = vehicleController_.getIgnitionState();

@@ -725,6 +725,9 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     // Headlight washer since 1.6.3: washer_fitted / washer_on / washer_left_ms / washer_pulse_ms,
     // 4 scalar slots (keys by pointer, nothing copied; ≈ 64 B of memory, ≈ 80 B of JSON) — worst
     // case ≈ 8.70 + 0.06 ≈ 8.77 KB, ≈ 0.45 KB under 9216 (size unchanged).
+    // Remote-control status since 1.6.4: rc_remote / rc_chancount / rc_fresh / rc_rate / rc_age /
+    // ap_armed, 6 scalar slots (keys by pointer, nothing copied; ≈ 96 B of memory, ≈ 110 B of
+    // JSON) — worst case ≈ 8.77 + 0.10 ≈ 8.87 KB, ≈ 0.35 KB under 9216 (size unchanged).
     // Static (single caller: the main-loop broadcast) so the larger document is off the stack.
     static StaticJsonDocument<9216> doc;
     doc.clear();
@@ -884,6 +887,14 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     doc["mav_cmd_rate"] = telemetry.mav_cmd_rate;
     doc["mav_link_age"] = telemetry.mav_link_age;
     doc["mav_heartbeat_age"] = telemetry.mav_heartbeat_age;
+
+    // Remote-control input state (RC_CHANNELS) — status line in "MAVLink Command Channels"
+    doc["rc_remote"] = telemetry.rc_remote;         // 0 none, 1 pulse (DS-650), 2 level (TX12)
+    doc["rc_chancount"] = telemetry.rc_chancount;
+    doc["rc_fresh"] = telemetry.rc_fresh;
+    doc["rc_rate"] = telemetry.rc_rate;
+    doc["rc_age"] = telemetry.rc_age;
+    doc["ap_armed"] = telemetry.ap_armed;           // 1 armed, 0 disarmed, -1 unknown
 
     // Gear switching state
     doc["gear_switching"] = telemetry.gear_switching;
