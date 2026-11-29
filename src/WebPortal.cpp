@@ -803,6 +803,10 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     // ap_armed, 6 scalar slots (keys by pointer, nothing copied; ≈ 96 B of memory, ≈ 110 B of
     // JSON) — aztec worst case ≈ 9.45 + 0.10 ≈ 9.55 KB, ≈ 0.69 KB under 10240 (size unchanged;
     // estimate).
+    // Remote channel raw values since 1.6.5 (update-remote-status-card): rc_ch, an 8-element array
+    // of uint16 (1 member slot + 8 element slots, nothing copied; ≈ 144 B of memory, ≤ 51 B of
+    // JSON) — aztec worst case ≈ 9.55 + 0.14 ≈ 9.69 KB, ≈ 0.55 KB under 10240 (size unchanged;
+    // estimate).
     // Static (single caller: the main-loop broadcast) so the larger document is off the stack.
     static StaticJsonDocument<10240> doc;
     doc.clear();
@@ -1013,6 +1017,10 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     doc["rc_rate"] = telemetry.rc_rate;
     doc["rc_age"] = telemetry.rc_age;
     doc["ap_armed"] = telemetry.ap_armed;           // 1 armed, 0 disarmed, -1 unknown
+    JsonArray rcCh = doc.createNestedArray("rc_ch");  // CH3 4 5 6 9 10 11 12 raw µs, 0 = absent
+    for (uint8_t i = 0; i < RC_TELEMETRY_CHANNEL_COUNT; i++) {
+        rcCh.add(telemetry.rc_ch[i]);
+    }
 
     // Gear switching state
     doc["gear_switching"] = telemetry.gear_switching;

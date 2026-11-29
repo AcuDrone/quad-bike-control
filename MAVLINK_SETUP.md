@@ -169,7 +169,7 @@ anything:
 |--------------|----------|------------------|
 | `servo1_raw` | Steering | 1000–2000 (1500 = center), clamped to 1100–1900 |
 | `servo2_raw` | Throttle / Brake (combined) | >1500 = throttle, <1500 = brake, clamped to 1100–1900 |
-| `servo3_raw` … `servo8_raw` | Unused — decoded and shown on the web page (rows "Ch3" … "Ch8"), drive nothing | — |
+| `servo3_raw` … `servo8_raw` | Unused — decoded, drive nothing; not shown on the web page since 1.6.5 (telemetry `mav_channels` only) | — |
 
 Up to 1.6.3 servo 3 / 4 / 6 were gear / ignition / headlight (and servo 7 the lock until 1.5.33 — aztec:
 Relay_4 + Relay_5 + Relay_6; quad: front-wheel lock). **BREAKING in 1.6.4:** an autopilot that still maps gear / ignition / light to
@@ -291,9 +291,13 @@ autopilot directly.
 - `SRC I rc_remote from=<none|pulse|level> to=<none|pulse|level> n=<chancount>` on every change of
   the active remote (also to / from none when the stream goes stale or returns). Presses, switch
   changes, dropped presses and baselines are serial-log only (`[RC] …`, debug feature `VEHICLE`).
-- Web, card "MAVLink Command Channels": one status line "DS-650 / TX12 / none · n=… · … Hz · … ms ·
-  armed: yes / no / ?" (greyed while the stream is not fresh); telemetry `rc_remote` (0 none,
+- Web, card "MAVLink Command Channels": a status line "DS-650 / TX12 / none · … Hz · armed: yes /
+  no / ?" with "n=… · … ms" (greyed while the stream is not fresh); telemetry `rc_remote` (0 none,
   1 pulse, 2 level), `rc_chancount`, `rc_fresh`, `rc_rate`, `rc_age`, `ap_armed` (1 / 0 / −1).
+  Since 1.6.5 also `rc_ch` (raw µs of CH3, CH4, CH5, CH6, CH9, CH10, CH11, CH12; 0 = absent): the
+  card shows steering / throttle bars from servo 1 / 2 and the active remote's buttons (lamps) or
+  switch positions by function, with the raw µs under each. CH11 is shown only (ArduPilot
+  convention > 1800 µs on, < 1200 off); the ESP32 never acts on it.
 - Serial, 1 Hz: `[MAV] ch S:… T:… rc n=<chancount> fresh=<Y|N> rate:…Hz 3:… 4:… 5:… 6:… 9:… 10:… 12:…`
   (raw µs).
 

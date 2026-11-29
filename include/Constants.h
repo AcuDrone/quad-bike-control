@@ -434,8 +434,17 @@ struct RcChannelConfig {
     static constexpr uint8_t LEVEL_GEAR     = 9;   // TX12 3-position gear switch (L / N / R)
     static constexpr uint8_t LEVEL_IGNITION = 10;  // TX12 3-position ignition switch (OFF / ACC / ON)
     static constexpr uint8_t LEVEL_LIGHT    = 12;  // TX12 headlight switch
-    // no CH11 entry: the TX12 arm switch belongs to the autopilot (RC11_OPTION=153)
+    // CH11 is the TX12 arm switch of the autopilot (RC11_OPTION=153): never acted on here. It is
+    // only SHOWN on the web page (since 1.6.5, ArduPilot aux-switch convention: > 1800 µs on,
+    // < 1200 µs off, between = middle).
+    static constexpr uint8_t LEVEL_ARM_SHOWN = 11;  // display only (web telemetry rc_ch[6])
 };
+
+// Web telemetry `rc_ch` (since 1.6.5, change update-remote-status-card): raw RC_CHANNELS µs of the
+// seven function channels plus CH11, in this order — 0 = absent (outside RC_CHANNEL_VALID_MIN_US ..
+// _MAX_US, incl. never received). The page decodes them with mirrored thresholds (data/index.html
+// RCX_* constants). Changing the order or the length breaks the page.
+#define RC_TELEMETRY_CHANNEL_COUNT 8
 
 // RC_CHANNELS (#65) — second inbound stream, buttons / switches only (never steering / throttle,
 // never the input source or the fail-safe). Requested with SET_MESSAGE_INTERVAL next to the
@@ -1334,7 +1343,7 @@ enum class InputSource {
 // Firmware version string (semantic versioning: MAJOR.MINOR.PATCH)
 // Update this constant when releasing new firmware versions, and add a matching
 // entry to include/Changelog.h — the web UI shows both.
-#define FIRMWARE_VERSION "1.6.4"
+#define FIRMWARE_VERSION "1.6.5"
 
 // Hardware this build targets. One value per hardware branch ("Control_v0" on
 // master, "DevKitC-1" on old-board). Reported next to the version in telemetry
