@@ -172,6 +172,9 @@ public:
         float rc_rate;            // measured RC_CHANNELS rate, Hz
         uint32_t rc_age;          // ms since the last accepted RC_CHANNELS (RC_CHANNELS_TIMEOUT_MS if never)
         int8_t ap_armed;          // autopilot armed: 1 armed, 0 disarmed, -1 unknown
+        // Raw RC_CHANNELS µs, order CH3 CH4 CH5 CH6 (DS-650 buttons) CH9 CH10 CH11 CH12 (TX12
+        // switches; CH11 display only), 0 = absent — card "MAVLink Command Channels" (1.6.5)
+        uint16_t rc_ch[RC_TELEMETRY_CHANNEL_COUNT];
 
         // Gear transition state
         bool gear_switching;      // True if gear change in progress

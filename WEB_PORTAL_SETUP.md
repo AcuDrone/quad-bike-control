@@ -110,8 +110,16 @@ it. Cards are shown in one column.
   also `can_rx_hwm`, `can_tx_fail`, `can_busy_max_us`). Not an attention item. The CAN sniffer's
   summary adds "втрачено в черзі" / "queue drops" (frames dropped from the full receive queue), and a
   sniff whose filters could not be opened ends at once with "Filters could not be opened".
-- **MAVLink Command Channels**: link rate/age and channels 1–8. Ch5, Ch7 and Ch8 show their raw
-  value without a function (Ch7 was the wheel lock until 1.5.33).
+- **MAVLink Command Channels** (since 1.6.5): link rate/age; the remote summary (DS-650 / TX12 /
+  none, rate, armed; `n=` and age small and muted); steering and throttle as centre-origin bars from
+  servo 1 / 2 (1100..1500..1900 µs; left / right, brake / throttle; raw µs at the right); the
+  active remote's controls by function with the channel and raw µs under each (`—` = absent):
+  DS-650 — lamps Gear / Ignition / Arm / Headlight lit while CH3 / CH4 / CH5 / CH6 > 1520 µs;
+  TX12 — rows Gear L / N / R (CH9), Ignition OFF / ACC / ON (CH10), Arm off / on (CH11, display only,
+  ArduPilot convention > 1800 on / < 1200 off, dashed = middle), Headlight off / on (CH12); a grey
+  "No remote" while `RC_CHANNELS` is stale or has no channels. Servo channels 3–8 are no longer
+  shown. Telemetry `rc_ch` = raw µs of CH3 4 5 6 9 10 11 12 (0 = absent); the page's thresholds
+  mirror `include/Constants.h`.
 - **Швидкість / Speed**: speed and sensor state, speed limit and limiting, the speed-governor row
   (with the no-speed banner and the at-idle badge), steering authority and scaling base, the bench
   test-speed state, odometer and trip.

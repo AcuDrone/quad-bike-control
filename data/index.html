@@ -638,6 +638,70 @@
         .attention li.warn { color: var(--warning); }
         .attention li.bad { color: var(--danger); }
         .big-angle { font-size: 1.6em; color: var(--foreground); font-weight: bold; }
+        /* ===== MAVLink Command Channels: steering / throttle bars + remote controls (1.6.5) ===== */
+        .rcx-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 0.9em; }
+        .rcx-sum-main { font-weight: bold; }
+        .rcx-sum-sub { font-family: var(--font-mono); font-size: 0.85em; color: var(--muted-foreground); }
+        .rcx-sum.is-stale .rcx-sum-main { font-weight: normal; color: var(--muted-foreground); }
+        .rcx-armed { color: var(--warning); }
+        .rcx-axes { display: flex; flex-direction: column; gap: 10px; margin: 16px 0; }
+        .rcx-axis {
+            display: grid; grid-template-columns: 5.2em minmax(0, 1fr) 3.2em;
+            align-items: center; column-gap: 10px; row-gap: 2px;
+        }
+        .rcx-axis-name { font-size: 0.85em; }
+        .rcx-track {
+            position: relative; height: 14px; border-radius: 7px; overflow: hidden;
+            background: var(--secondary); border: 1px solid var(--border);
+        }
+        .rcx-fill { position: absolute; top: 0; bottom: 0; left: 50%; width: 0; background: var(--info); }
+        .rcx-fill.is-brake { background: var(--danger); }
+        .rcx-fill.is-gas { background: var(--success); }
+        .rcx-tick { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: var(--foreground); opacity: 0.75; }
+        .rcx-us { font-family: var(--font-mono); font-size: 0.95em; text-align: right; }
+        .rcx-ends {
+            grid-column: 2; display: flex; justify-content: space-between;
+            font-size: 0.7em; color: var(--muted-foreground);
+        }
+        .rcx-axes.is-stale .rcx-fill { opacity: 0.35; }
+        .rcx-axes.is-stale .rcx-us { color: var(--muted-foreground); }
+        .rcx-group { display: grid; container-type: inline-size; }
+        .rcx-group > .rcx-layer { grid-area: 1 / 1; min-width: 0; visibility: hidden; }
+        .rcx-group[data-mode="pulse"] > [data-layer="pulse"],
+        .rcx-group[data-mode="level"] > [data-layer="level"],
+        .rcx-group[data-mode="none"] > [data-layer="none"] { visibility: visible; }
+        .rcx-head { font-size: 0.8em; color: var(--muted-foreground); margin-bottom: 8px; }
+        .rcx-lamps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+        .rcx-lamp {
+            background: var(--secondary); border: 1px solid var(--border); border-radius: 8px;
+            padding: 8px 6px; text-align: center; min-width: 0;
+        }
+        .rcx-lamp-row { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 0.85em; overflow-wrap: anywhere; }
+        .rcx-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--muted-foreground); }
+        .rcx-lamp.is-on { border-color: var(--info); background: color-mix(in srgb, var(--info) 22%, var(--secondary)); }
+        .rcx-lamp.is-on .rcx-dot { background: var(--info); border-color: var(--info); box-shadow: 0 0 8px var(--info); }
+        .rcx-raw { font-family: var(--font-mono); font-size: 0.72em; color: var(--muted-foreground); white-space: nowrap; }
+        .rcx-lamp .rcx-raw { margin-top: 4px; }
+        .rcx-levels { display: flex; flex-direction: column; gap: 6px; }
+        .rcx-level { display: grid; grid-template-columns: 7.2em minmax(0, 1fr) 5em; align-items: center; gap: 8px; }
+        .rcx-level-name { font-size: 0.85em; overflow-wrap: anywhere; }
+        .rcx-level .rcx-raw { text-align: right; }
+        .rcx-seg { display: flex; gap: 4px; min-width: 0; }
+        .rcx-seg > span {
+            flex: 1 1 0; min-width: 0; text-align: center; padding: 4px 2px; font-size: 0.8em;
+            border-radius: 6px; border: 1px solid var(--border); background: var(--secondary); color: var(--muted-foreground);
+        }
+        .rcx-seg > span.is-on { background: var(--info); border-color: var(--info); color: #fff; font-weight: bold; }
+        .rcx-seg.is-mid > span { border-style: dashed; border-color: var(--info); }
+        .rcx-hint { font-size: 0.72em; color: var(--muted-foreground); margin-top: 8px; line-height: 1.4; }
+        .rcx-none {
+            display: flex; align-items: center; justify-content: center; text-align: center; padding: 12px;
+            border: 1px dashed var(--border); border-radius: 8px; color: var(--muted-foreground); font-size: 0.9em;
+        }
+        @container (max-width: 400px) {
+            .rcx-lamps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .rcx-level { grid-template-columns: 6.4em minmax(0, 1fr) 4.4em; gap: 6px; }
+        }
 
         @media (max-width: 768px) {
             .app { grid-template-columns: minmax(0, 1fr); }
@@ -883,7 +947,7 @@
                 <div id="sniff-status" style="margin-top: 4px; font-size: 0.8em; color: var(--muted-foreground); min-height: 1.2em;"></div>
                 <div id="sniff-results" style="display: none; margin-top: 6px; font-size: 0.82em;"></div>
             </div>
-            <!-- MAVLink Command Channels -->
+            <!-- MAVLink Command Channels (1.6.5: steering / throttle bars + the active remote's controls) -->
             <div class="card">
                 <h2 data-i18n="card_mav_channels">📡 MAVLink Command Channels</h2>
                 <div class="telemetry-grid" style="font-size: 0.85em;">
@@ -897,40 +961,50 @@
                     </div>
                     <div class="telemetry-item" style="grid-column: 1 / -1;">
                         <div class="telemetry-label" data-i18n="lbl_rc_status">Remote</div>
-                        <div id="rc-remote-line" style="font-size: 0.9em; opacity: 0.5;">--</div>
+                        <div class="rcx-sum is-stale" id="rc-remote-sum">
+                            <span class="rcx-sum-main" id="rc-remote-line">--</span>
+                            <span class="rcx-sum-sub" id="rc-remote-sub"></span>
+                        </div>
                     </div>
-                    <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch1">Ch1 (Steer)</div>
-                        <div class="telemetry-value" id="mav-ch1">1500</div>
+                </div>
+                <!-- Servo 1 / 2 (SERVO_OUTPUT_RAW): centre-origin bars, 1100..1500..1900 µs -->
+                <div class="rcx-axes is-stale" id="rcx-axes">
+                    <div class="rcx-axis">
+                        <span class="rcx-axis-name" data-i18n="rcx_steer">Steering</span>
+                        <div class="rcx-track"><div class="rcx-fill" id="rcx-steer-fill"></div><div class="rcx-tick"></div></div>
+                        <span class="rcx-us" id="rcx-steer-us">—</span>
+                        <div class="rcx-ends"><span data-i18n="rcx_left">◄ left</span><span data-i18n="rcx_right">right ►</span></div>
                     </div>
-                    <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch2">Ch2 (Thr)</div>
-                        <div class="telemetry-value" id="mav-ch2">1500</div>
+                    <div class="rcx-axis">
+                        <span class="rcx-axis-name" data-i18n="rcx_thr">Throttle</span>
+                        <div class="rcx-track"><div class="rcx-fill" id="rcx-thr-fill"></div><div class="rcx-tick"></div></div>
+                        <span class="rcx-us" id="rcx-thr-us">—</span>
+                        <div class="rcx-ends"><span data-i18n="rcx_brake">◄ brake</span><span data-i18n="rcx_gas">throttle ►</span></div>
                     </div>
-                    <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch3">Ch3</div>
-                        <div class="telemetry-value" id="mav-ch3">1500</div>
+                </div>
+                <!-- Active remote: the three layers share one grid cell, so switching never shifts the layout -->
+                <div class="rcx-group" id="rcx-group" data-mode="none">
+                    <div class="rcx-layer" data-layer="pulse">
+                        <div class="rcx-head" data-i18n="rcx_head_pulse">DS-650 (buttons)</div>
+                        <div class="rcx-lamps">
+                            <div class="rcx-lamp" id="rcx-lamp-0"><div class="rcx-lamp-row"><span class="rcx-dot"></span><span data-i18n="rcx_fn_gear">Gear</span></div><div class="rcx-raw" id="rcx-raw-0">CH3 —</div></div>
+                            <div class="rcx-lamp" id="rcx-lamp-1"><div class="rcx-lamp-row"><span class="rcx-dot"></span><span data-i18n="rcx_fn_ign">Ignition</span></div><div class="rcx-raw" id="rcx-raw-1">CH4 —</div></div>
+                            <div class="rcx-lamp" id="rcx-lamp-2"><div class="rcx-lamp-row"><span class="rcx-dot"></span><span data-i18n="rcx_fn_arm">Arm</span></div><div class="rcx-raw" id="rcx-raw-2">CH5 —</div></div>
+                            <div class="rcx-lamp" id="rcx-lamp-3"><div class="rcx-lamp-row"><span class="rcx-dot"></span><span data-i18n="rcx_fn_light">Headlight</span></div><div class="rcx-raw" id="rcx-raw-3">CH6 —</div></div>
+                        </div>
+                        <div class="rcx-hint" data-i18n="rcx_hint_pulse">Lit while the button is held (5 updates/s: a very short tap may not show).</div>
                     </div>
-                    <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch4">Ch4</div>
-                        <div class="telemetry-value" id="mav-ch4">1500</div>
+                    <div class="rcx-layer" data-layer="level">
+                        <div class="rcx-head" data-i18n="rcx_head_level">TX12 (switches)</div>
+                        <div class="rcx-levels">
+                            <div class="rcx-level"><span class="rcx-level-name" data-i18n="rcx_fn_gear">Gear</span><div class="rcx-seg" id="rcx-seg-4"><span>L</span><span>N</span><span>R</span></div><span class="rcx-raw" id="rcx-raw-4">CH9 —</span></div>
+                            <div class="rcx-level"><span class="rcx-level-name" data-i18n="rcx_fn_ign">Ignition</span><div class="rcx-seg" id="rcx-seg-5"><span>OFF</span><span>ACC</span><span>ON</span></div><span class="rcx-raw" id="rcx-raw-5">CH10 —</span></div>
+                            <div class="rcx-level"><span class="rcx-level-name" data-i18n="rcx_fn_arm">Arm</span><div class="rcx-seg" id="rcx-seg-6"><span data-i18n="rcx_off">off</span><span data-i18n="rcx_on">on</span></div><span class="rcx-raw" id="rcx-raw-6">CH11 —</span></div>
+                            <div class="rcx-level"><span class="rcx-level-name" data-i18n="rcx_fn_light">Headlight</span><div class="rcx-seg" id="rcx-seg-7"><span data-i18n="rcx_off">off</span><span data-i18n="rcx_on">on</span></div><span class="rcx-raw" id="rcx-raw-7">CH12 —</span></div>
+                        </div>
+                        <div class="rcx-hint" data-i18n="rcx_hint_level">Arm (CH11) is shown only: the autopilot arms on it (> 1800 µs on, < 1200 off, dashed = in between).</div>
                     </div>
-                    <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch5">Ch5</div>
-                        <div class="telemetry-value" id="mav-ch5">1500</div>
-                    </div>
-                    <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch6">Ch6</div>
-                        <div class="telemetry-value" id="mav-ch6">1500</div>
-                    </div>
-                    <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch7">Ch7</div>
-                        <div class="telemetry-value" id="mav-ch7">1500</div>
-                    </div>
-                    <div class="telemetry-item">
-                        <div class="telemetry-label" data-i18n="lbl_ch8">Ch8</div>
-                        <div class="telemetry-value" id="mav-ch8">1500</div>
-                    </div>
+                    <div class="rcx-layer rcx-none" data-layer="none" id="rcx-none">--</div>
                 </div>
             </div>
             <!-- Speed (read-only state: no input, no command) -->
@@ -1956,14 +2030,24 @@
                 lbl_rc_status: 'Remote (RC_CHANNELS)',
                 rc_remote_none: 'none',
                 rc_armed: 'armed',
-                lbl_ch1: 'Ch1 (Steer)',
-                lbl_ch2: 'Ch2 (Thr)',
-                lbl_ch3: 'Ch3',
-                lbl_ch4: 'Ch4',
-                lbl_ch5: 'Ch5',
-                lbl_ch6: 'Ch6',
-                lbl_ch7: 'Ch7',
-                lbl_ch8: 'Ch8',
+                rcx_steer: 'Steering',
+                rcx_thr: 'Throttle',
+                rcx_left: '◄ left',
+                rcx_right: 'right ►',
+                rcx_brake: '◄ brake',
+                rcx_gas: 'throttle ►',
+                rcx_head_pulse: 'DS-650 (buttons)',
+                rcx_head_level: 'TX12 (switches)',
+                rcx_fn_gear: 'Gear',
+                rcx_fn_ign: 'Ignition',
+                rcx_fn_arm: 'Arm',
+                rcx_fn_light: 'Headlight',
+                rcx_off: 'off',
+                rcx_on: 'on',
+                rcx_hint_pulse: 'Lit while the button is held (5 updates/s: a very short tap may not show).',
+                rcx_hint_level: 'Arm (CH11) is shown only: the autopilot arms on it (> 1800 µs on, < 1200 off, dashed = in between).',
+                rcx_none_stale: 'No remote — RC_CHANNELS is not arriving',
+                rcx_none_fresh: 'No remote (RC_CHANNELS with no channels)',
 
                 // Vehicle data (CAN) card
                 card_can: '🚗 Vehicle Data (CAN)',
@@ -2531,14 +2615,24 @@
                 lbl_rc_status: 'Пульт (RC_CHANNELS)',
                 rc_remote_none: 'немає',
                 rc_armed: 'армовано',
-                lbl_ch1: 'Кан1 (Кермо)',
-                lbl_ch2: 'Кан2 (Дрос.)',
-                lbl_ch3: 'Кан3',
-                lbl_ch4: 'Кан4',
-                lbl_ch5: 'Кан5',
-                lbl_ch6: 'Кан6',
-                lbl_ch7: 'Кан7',
-                lbl_ch8: 'Кан8',
+                rcx_steer: 'Кермо',
+                rcx_thr: 'Газ',
+                rcx_left: '◄ ліво',
+                rcx_right: 'право ►',
+                rcx_brake: '◄ гальмо',
+                rcx_gas: 'газ ►',
+                rcx_head_pulse: 'DS-650 (кнопки)',
+                rcx_head_level: 'TX12 (тумблери)',
+                rcx_fn_gear: 'Передача',
+                rcx_fn_ign: 'Запалювання',
+                rcx_fn_arm: 'Arm',
+                rcx_fn_light: 'Фара',
+                rcx_off: 'вимк',
+                rcx_on: 'ввімк',
+                rcx_hint_pulse: 'Світиться, поки кнопку тримають (5 оновлень/с: дуже коротке натискання може не показатись).',
+                rcx_hint_level: 'Arm (CH11) лише показується: за ним армує автопілот (> 1800 мкс — ввімк, < 1200 — вимк, пунктир — посередині).',
+                rcx_none_stale: 'Пульта немає — RC_CHANNELS не надходить',
+                rcx_none_fresh: 'Пульта немає (RC_CHANNELS без каналів)',
 
                 // Vehicle data (CAN) card
                 card_can: '🚗 Дані авто (CAN)',
@@ -3229,34 +3323,10 @@
             // Update MAVLink link status
             document.getElementById('telemetry-mav').textContent = data.mav_active ? t('mav_active') : t('mav_inactive');
 
-            // Update MAVLink command channels
-            if (data.mav_channels && data.mav_channels.length === 16) {
-                document.getElementById('mav-ch1').textContent = data.mav_channels[0];
-                document.getElementById('mav-ch2').textContent = data.mav_channels[1];
-                document.getElementById('mav-ch3').textContent = data.mav_channels[2];
-                document.getElementById('mav-ch4').textContent = data.mav_channels[3];
-                document.getElementById('mav-ch5').textContent = data.mav_channels[4];
-                document.getElementById('mav-ch6').textContent = data.mav_channels[5];
-                document.getElementById('mav-ch7').textContent = data.mav_channels[6];
-                document.getElementById('mav-ch8').textContent = data.mav_channels[7];
-            }
             document.getElementById('mav-cmd-rate').textContent = (data.mav_cmd_rate || 0).toFixed(1);
             document.getElementById('mav-link-age').textContent = data.mav_link_age || 0;
             document.getElementById('mav-hb-age').textContent = data.mav_heartbeat_age || 0;
-
-            // Remote-control status (RC_CHANNELS): active remote, chancount, rate, age, autopilot
-            // armed state. Status only — greyed while the stream is not fresh.
-            {
-                const rcLine = document.getElementById('rc-remote-line');
-                if (rcLine && data.rc_remote !== undefined) {
-                    const kind = data.rc_remote === 1 ? 'DS-650' : (data.rc_remote === 2 ? 'TX12' : t('rc_remote_none'));
-                    const armed = data.ap_armed === 1 ? t('yes') : (data.ap_armed === 0 ? t('no') : '?');
-                    rcLine.textContent = kind + ' · n=' + (data.rc_chancount || 0) + ' · ' +
-                        (data.rc_rate || 0).toFixed(1) + ' Hz · ' + (data.rc_age || 0) + ' ms · ' +
-                        t('rc_armed') + ': ' + armed;
-                    rcLine.style.opacity = data.rc_fresh ? '1' : '0.5';
-                }
-            }
+            updateRemoteCard(data);
 
             // Update CAN data
             if (data.can_status === 'connected') {
@@ -5787,6 +5857,88 @@
         document.addEventListener('keydown', function (e) {
             if (e.key === 'Escape' && helpState) closeHelp();
         });
+
+        // ---- "MAVLink Command Channels": bars + active remote (1.6.5, update-remote-status-card) ----
+        // Thresholds MIRROR include/Constants.h (decoded the same way in include/RcRemoteLaw.h):
+        //   RC_US_MIN / RC_US_CENTER / RC_US_MAX 1100 / 1500 / 1900 (servo 1-2 clamp; below the
+        //   centre = left / brake, above = right / throttle — MavlinkInterface::getSteering/Brake);
+        //   RC_BUTTON_THRESHOLD_US 1520 (pressed = above); RC_GEAR_LOW_MAX 1306, RC_GEAR_NEUTRAL_MAX
+        //   1733 (L / N / R); RC_IGNITION_OFF_MAX 1200, RC_IGNITION_ACC_MAX 1520 (OFF / ACC / ON);
+        //   RC_FRONT_LIGHT_THRESHOLD 1520 (on = above). CH11 (display only, never acted on) uses
+        //   ArduPilot's aux-switch convention: > 1800 on, < 1200 off, between = middle.
+        // telemetry rc_ch = raw µs of CH3 CH4 CH5 CH6 CH9 CH10 CH11 CH12, 0 = absent (outside
+        // RC_CHANNEL_VALID_MIN_US .. _MAX_US = 880 .. 2160, filtered by the firmware).
+        const RCX = { US_MIN: 1100, US_CENTER: 1500, US_MAX: 1900, BUTTON: 1520,
+                      GEAR_L_MAX: 1306, GEAR_N_MAX: 1733, IGN_OFF_MAX: 1200, IGN_ACC_MAX: 1520,
+                      LIGHT: 1520, AUX_LOW: 1200, AUX_HIGH: 1800 };
+        const RCX_CH_NAMES = ['CH3', 'CH4', 'CH5', 'CH6', 'CH9', 'CH10', 'CH11', 'CH12'];
+        function rcxBar(fillId, usId, us, cls) {
+            const fill = document.getElementById(fillId);
+            const ok = typeof us === 'number' && us > 0;
+            const v = ok ? Math.min(RCX.US_MAX, Math.max(RCX.US_MIN, us)) : RCX.US_CENTER;
+            const f = (v - RCX.US_CENTER) / (RCX.US_MAX - RCX.US_CENTER);   // -1 .. +1
+            fill.style.left = (f >= 0 ? 50 : 50 + f * 50) + '%';
+            fill.style.width = (Math.abs(f) * 50) + '%';
+            fill.className = 'rcx-fill' + (cls ? ' ' + (f < 0 ? cls[0] : cls[1]) : '');
+            document.getElementById(usId).textContent = ok ? us : '—';
+        }
+        // Position index of a level channel: gear 0 L / 1 N / 2 R, ignition 0 OFF / 1 ACC / 2 ON,
+        // arm / light 0 off / 1 on; -1 = absent; arm also 'mid' between 1200 and 1800.
+        function rcxLevelPos(slot, us) {
+            if (!us) return -1;
+            if (slot === 4) return us <= RCX.GEAR_L_MAX ? 0 : (us <= RCX.GEAR_N_MAX ? 1 : 2);
+            if (slot === 5) return us <= RCX.IGN_OFF_MAX ? 0 : (us <= RCX.IGN_ACC_MAX ? 1 : 2);
+            if (slot === 6) return us > RCX.AUX_HIGH ? 1 : (us < RCX.AUX_LOW ? 0 : 'mid');
+            return us > RCX.LIGHT ? 1 : 0;
+        }
+        function updateRemoteCard(data) {
+            const ch = data.mav_channels || [];
+            const axes = document.getElementById('rcx-axes');
+            axes.classList.toggle('is-stale', !data.mav_active);
+            rcxBar('rcx-steer-fill', 'rcx-steer-us', ch[0], null);
+            rcxBar('rcx-thr-fill', 'rcx-thr-us', ch[1], ['is-brake', 'is-gas']);
+
+            const fresh = data.rc_fresh === true;
+            const mode = !fresh ? 'none' : (data.rc_remote === 1 ? 'pulse' : (data.rc_remote === 2 ? 'level' : 'none'));
+            const sum = document.getElementById('rc-remote-sum');
+            const line = document.getElementById('rc-remote-line');
+            if (data.rc_remote !== undefined) {
+                const kind = mode === 'pulse' ? 'DS-650' : (mode === 'level' ? 'TX12' : t('rc_remote_none'));
+                const armed = data.ap_armed === 1 ? t('yes') : (data.ap_armed === 0 ? t('no') : '?');
+                line.innerHTML = '';
+                line.append(kind + ' · ' + (data.rc_rate || 0).toFixed(1) + ' Hz · ' + t('rc_armed') + ': ');
+                const a = document.createElement('span');
+                a.textContent = armed;
+                if (data.ap_armed === 1) a.className = 'rcx-armed';
+                line.append(a);
+                document.getElementById('rc-remote-sub').textContent =
+                    'n=' + (data.rc_chancount || 0) + ' · ' + (data.rc_age || 0) + ' ms';
+                sum.classList.toggle('is-stale', !fresh);
+            }
+
+            const group = document.getElementById('rcx-group');
+            group.dataset.mode = mode;
+            if (mode === 'none') {
+                document.getElementById('rcx-none').textContent = t(fresh ? 'rcx_none_fresh' : 'rcx_none_stale');
+                return;
+            }
+            const raw = Array.isArray(data.rc_ch) ? data.rc_ch : [];
+            const lo = mode === 'pulse' ? 0 : 4;
+            for (let i = lo; i < lo + 4; i++) {
+                const us = raw[i] || 0;
+                const cap = RCX_CH_NAMES[i] + ' ' + (us ? us : '—');
+                if (mode === 'pulse') {
+                    document.getElementById('rcx-lamp-' + i).classList.toggle('is-on', us > RCX.BUTTON);
+                } else {
+                    const pos = rcxLevelPos(i, us);
+                    document.getElementById('rcx-seg-' + i).classList.toggle('is-mid', pos === 'mid');
+                    document.querySelectorAll('#rcx-seg-' + i + ' > span').forEach((el, k) => {
+                        el.classList.toggle('is-on', k === pos);
+                    });
+                }
+                document.getElementById('rcx-raw-' + i).textContent = cap;
+            }
+        }
 
         // "Увага" / "Attention": active problems of the latest frame only; hidden when empty (D8).
         function updateAttention(data) {

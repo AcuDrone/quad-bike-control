@@ -14,6 +14,13 @@
  * When bumping FIRMWARE_VERSION in Constants.h, add an entry here.
  */
 static const char CHANGELOG_JSON[] = R"JSON({"releases":[
+{"version":"1.6.5","date":"2026-11-29","uk":[
+"Картка «Командні канали MAVLink» (на квадроциклі й на багі) читається з першого погляду: кермо й газ — смуги від центру (ліво / право, гальмо / газ) з числом у мкс; замість восьми чисел Кан1–Кан8 — органи керування активного пульта за назвами. DS-650: чотири «лампи» Передача / Запалювання / Arm / Фара, світяться, поки кнопку тримають. TX12: чотири рядки з поточним положенням — передача L / N / R, запалювання OFF / ACC / ON, Arm і фара вимк / ввімк. Під кожним — номер каналу й сире значення. Без пульта — сірий напис «Пульта немає»",
+"Нічого в поведінці машини не змінилось, перекалібрування не потрібне. Потрібно залити оновлений образ LittleFS (спершу завантажте журнал подій — заливка образу його стирає)"
+],"en":[
+"The “MAVLink Command Channels” card (on the quad and on the buggy) reads at a glance: steering and throttle are bars from the centre (left / right, brake / throttle) with the µs value; the eight numbers Ch1–Ch8 are replaced by the active remote's controls by name. DS-650: four lamps Gear / Ignition / Arm / Headlight, lit while the button is held. TX12: four rows with the current position — gear L / N / R, ignition OFF / ACC / ON, Arm and headlight off / on. Each shows its channel number and raw value. With no remote, a grey “No remote”",
+"Nothing in the vehicle's behaviour changes, no recalibration needed. Upload the updated LittleFS image (download the event journal first — uploading the image erases it)"
+]},
 {"version":"1.6.4","date":"2026-11-29","uk":[
 "Кнопки й перемикачі пультів (на квадроциклі й на багі) тепер читаються з каналів самого пульта, а не з виходів автопілота. Пульт DS-650: CH3 — передача (L ↔ R; з N — L, з H — R), CH4 — запалювання (вимкнене → увімкнене з автозапуском стартера, увімкнене → вимкнене), CH5 — армування / розармування автопілота, CH6 — фара; кожне натискання перемикає один раз, утримання нічого не робить. N, H і ACC з DS-650 не вибираються. Пульт TX12: CH9 — передача (L / N / R), CH10 — запалювання (OFF / ACC / ON), CH12 — фара; діє лише рух перемикача. CH11 TX12 армує автопілот напряму",
 "Зміна пульта (TX12 ↔ DS-650), втрата зв'язку пульта, failsafe і повернення керування з веб-сторінки більше не перемикають передачу, запалювання й фару і не крутять стартер: перемикач запалювання, залишений у ON, після failsafe чи перезавантаження плати двигун не заводить — посуньте перемикач (TX12) або натисніть кнопку (DS-650). Натискання передачі, яке не можна виконати (двигун не працює, машина рухається), відкидається; нове положення перемикача TX12 чекає, доки двигун заведеться",

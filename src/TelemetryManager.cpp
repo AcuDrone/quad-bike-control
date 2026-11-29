@@ -1,6 +1,7 @@
 #include "TelemetryManager.h"
 #include "EventJournal.h"
 #include "I2cBusRecovery.h"
+#include "RcRemoteLaw.h"
 
 TelemetryManager::TelemetryManager(VehicleController& vehicleController,
                                    WebPortal& webPortal,
@@ -213,6 +214,20 @@ WebPortal::Telemetry TelemetryManager::collectTelemetry() {
         bool armedKnown = false;
         const bool armed = mavlink_.isAutopilotArmed(armedKnown);
         telemetry.ap_armed = armedKnown ? (armed ? 1 : 0) : -1;
+    }
+    {
+        // Raw µs for the web card (1.6.5): order fixed by RC_TELEMETRY_CHANNEL_COUNT's comment in
+        // Constants.h; a value outside the validity window (never received, 0, 65535) is sent as 0.
+        static const uint8_t kRcTelemetryChannels[RC_TELEMETRY_CHANNEL_COUNT] = {
+            RcChannelConfig::PULSE_GEAR, RcChannelConfig::PULSE_IGNITION,
+            RcChannelConfig::PULSE_ARM, RcChannelConfig::PULSE_LIGHT,
+            RcChannelConfig::LEVEL_GEAR, RcChannelConfig::LEVEL_IGNITION,
+            RcChannelConfig::LEVEL_ARM_SHOWN, RcChannelConfig::LEVEL_LIGHT,
+        };
+        for (uint8_t i = 0; i < RC_TELEMETRY_CHANNEL_COUNT; i++) {
+            const uint16_t us = mavlink_.getRcChannel(kRcTelemetryChannels[i]);
+            telemetry.rc_ch[i] = rcInWindow(us) ? us : 0;
+        }
     }
 
     telemetry.gear_switching = vehicleController_.getTransmission().needsThrottleBoost();
