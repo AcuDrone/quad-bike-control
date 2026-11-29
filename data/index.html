@@ -315,18 +315,23 @@
             font-size: 1.1em;
         }
 
-        .slider {
+        /* One slider look for EVERY range input on the page (type selector, no class or id needed,
+           so a slider added later gets it too): 40 px rounded track, 25 × 40 px primary thumb.
+           Width and flex come from the row it sits in. */
+        input[type=range] {
             width: 100%;
             height: 40px;
+            margin: 0;
             border-radius: 8px;
             background: color-mix(in srgb, var(--border) 60%, var(--input));
             border: 1px solid var(--border);
             outline: none;
             -webkit-appearance: none;
             appearance: none;
+            cursor: pointer;
         }
 
-        .slider::-webkit-slider-thumb {
+        input[type=range]::-webkit-slider-thumb {
             -webkit-appearance: none;
             appearance: none;
             width: 25px;
@@ -336,7 +341,7 @@
             cursor: pointer;
         }
 
-        .slider::-moz-range-thumb {
+        input[type=range]::-moz-range-thumb {
             width: 25px;
             height: 40px;
             border-radius: 5px;
@@ -345,10 +350,18 @@
             border: none;
         }
 
-        .slider:disabled {
+        input[type=range]:focus-visible {
+            outline: 2px solid var(--ring);
+            outline-offset: 2px;
+        }
+
+        input[type=range]:disabled {
             opacity: 0.5;
             cursor: not-allowed;
         }
+        /* separate rules: a selector list with an unknown vendor pseudo-element is dropped whole */
+        input[type=range]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
+        input[type=range]:disabled::-moz-range-thumb { cursor: not-allowed; }
 
         /* Speed governor settings: label + value, then [−] slider [+] with the range ends under the
            slider. The step buttons give the 0.1 / 0.5 resolution a thumb cannot hit on a phone. */
@@ -401,14 +414,9 @@
             align-items: center;
             margin-top: 4px;
         }
-        .gov-slider-line input[type=range] {
-            width: 100%;
-            min-width: 0;
-            height: 28px;
-            margin: 0;
-        }
+        .gov-slider-line input[type=range] { min-width: 0; }
         .gov-step {
-            height: 36px;
+            height: 40px;   /* = slider height, so [−] slider [+] line up */
             padding: 0;
             border-radius: 6px;
             border: none;
@@ -1093,7 +1101,7 @@
                 </div>
                 <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 16px; font-size: 0.85em; color: var(--muted-foreground);">
                     <span data-i18n="lbl_jog_speed">Jog&nbsp;speed</span>
-                    <input type="range" min="20" max="255" value="50" id="steer-jog-speed" style="flex:1; height: 28px;"
+                    <input type="range" min="20" max="255" value="50" id="steer-jog-speed" style="flex:1; min-width:0;"
                            oninput="document.getElementById('steer-jog-speed-val').textContent = this.value">
                     <span id="steer-jog-speed-val" style="color:var(--foreground); min-width:2.2em; text-align:right;">50</span>
                 </div>
@@ -1190,11 +1198,11 @@
                 <div id="throttle-cal-sliders" class="thr-sliders is-locked">
                     <div>
                         <label class="thr-label" for="throttle-idle-slider"><span data-i18n="lbl_idle_endpoint">Idle endpoint:</span> <span id="throttle-idle-val">901</span> µs</label>
-                        <input type="range" min="800" max="2200" step="1" value="901" class="slider" id="throttle-idle-slider" disabled style="width:100%;">
+                        <input type="range" min="800" max="2200" step="1" value="901" id="throttle-idle-slider" disabled>
                     </div>
                     <div>
                         <label class="thr-label" for="throttle-full-slider"><span data-i18n="lbl_full_endpoint">Full endpoint:</span> <span id="throttle-full-val">1344</span> µs</label>
-                        <input type="range" min="800" max="2200" step="1" value="1344" class="slider" id="throttle-full-slider" disabled style="width:100%;">
+                        <input type="range" min="800" max="2200" step="1" value="1344" id="throttle-full-slider" disabled>
                     </div>
                 </div>
                 <button id="throttle-cal-start" onclick="throttleCalStart()" data-i18n="btn_start_calibration" style="padding:8px 12px; border-radius:4px; border:none; background:color-mix(in srgb, var(--warning) 60%, black); color:var(--foreground); cursor:pointer; width:100%;">Start Calibration</button>
@@ -1211,7 +1219,7 @@
                 <div>
                     <label data-i18n="lbl_crank_dwell" for="crank-dwell-input" style="font-size: 0.8em; color: var(--muted-foreground);">Pre-crank delay</label>
                     <div style="display: flex; gap: 8px; align-items: center; margin-top: 4px;">
-                        <input type="range" min="1" max="8" step="0.5" value="3" id="crank-dwell-input" style="flex:1; min-width:0; height: 28px;">
+                        <input type="range" min="1" max="8" step="0.5" value="3" id="crank-dwell-input" style="flex:1; min-width:0;">
                         <span id="crank-dwell-val" style="color:var(--foreground); min-width:4.5em; text-align:right;">3.0 s</span>
                     </div>
                     <div id="crank-dwell-hint" style="margin-top: 4px; font-size: 0.75em; color: var(--muted-foreground);"></div>
@@ -1220,7 +1228,7 @@
                 <div style="margin-top: 8px;">
                     <label data-i18n="lbl_crank_max" for="crank-max-input" style="font-size: 0.8em; color: var(--muted-foreground);">Max starter time</label>
                     <div style="display: flex; gap: 8px; align-items: center; margin-top: 4px;">
-                        <input type="range" min="2" max="10" step="0.5" value="5" id="crank-max-input" style="flex:1; min-width:0; height: 28px;">
+                        <input type="range" min="2" max="10" step="0.5" value="5" id="crank-max-input" style="flex:1; min-width:0;">
                         <span id="crank-max-val" style="color:var(--foreground); min-width:4.5em; text-align:right;">5.0 s</span>
                     </div>
                     <div id="crank-max-hint" style="margin-top: 4px; font-size: 0.75em; color: var(--muted-foreground);"></div>
@@ -1237,7 +1245,7 @@
                 <div style="margin-top: 10px;">
                     <label data-i18n="lbl_washer_pulse" for="washer-pulse-input" style="font-size: 0.8em; color: var(--muted-foreground);">Wash duration</label>
                     <div style="display: flex; gap: 8px; align-items: center; margin-top: 4px;">
-                        <input type="range" min="2" max="20" step="0.5" value="3" id="washer-pulse-input" style="flex:1; min-width:0; height: 28px;">
+                        <input type="range" min="2" max="20" step="0.5" value="3" id="washer-pulse-input" style="flex:1; min-width:0;">
                         <span id="washer-pulse-val" style="color:var(--foreground); min-width:4.5em; text-align:right;">3.0 s</span>
                     </div>
                     <div id="washer-pulse-hint" style="margin-top: 4px; font-size: 0.75em; color: var(--muted-foreground);"></div>
@@ -1251,21 +1259,21 @@
                 <div>
                     <label data-i18n="lbl_brake_max" for="brake-max-slider" style="font-size: 0.8em; color: var(--muted-foreground);">Maximum stroke (100 %)</label>
                     <div style="display: flex; gap: 8px; align-items: center; margin-top: 4px;">
-                        <input type="range" min="2" max="16" step="0.5" value="16" id="brake-max-slider" style="flex:1; min-width:0; height: 28px;">
+                        <input type="range" min="2" max="16" step="0.5" value="16" id="brake-max-slider" style="flex:1; min-width:0;">
                         <span id="brake-max-val" style="color:var(--foreground); min-width:4.5em; text-align:right;">16.0 mm</span>
                     </div>
                 </div>
                 <div style="margin-top: 10px;">
                     <label data-i18n="lbl_brake_apply" for="brake-apply-slider" style="font-size: 0.8em; color: var(--muted-foreground);">Apply rate</label>
                     <div style="display: flex; gap: 8px; align-items: center; margin-top: 4px;">
-                        <input type="range" min="1" max="40" step="1" value="8" id="brake-apply-slider" style="flex:1; min-width:0; height: 28px;">
+                        <input type="range" min="1" max="40" step="1" value="8" id="brake-apply-slider" style="flex:1; min-width:0;">
                         <span id="brake-apply-val" style="color:var(--foreground); min-width:4.5em; text-align:right;">8 ml/s</span>
                     </div>
                 </div>
                 <div style="margin-top: 10px;">
                     <label data-i18n="lbl_brake_release" for="brake-release-slider" style="font-size: 0.8em; color: var(--muted-foreground);">Release rate</label>
                     <div style="display: flex; gap: 8px; align-items: center; margin-top: 4px;">
-                        <input type="range" min="1" max="40" step="1" value="8" id="brake-release-slider" style="flex:1; min-width:0; height: 28px;">
+                        <input type="range" min="1" max="40" step="1" value="8" id="brake-release-slider" style="flex:1; min-width:0;">
                         <span id="brake-release-val" style="color:var(--foreground); min-width:4.5em; text-align:right;">8 ml/s</span>
                     </div>
                 </div>
@@ -1279,7 +1287,7 @@
                 <div id="gd-slider-wrap" class="thr-sliders is-locked">
                     <div>
                         <label class="thr-label" for="gd-servo-slider"><span data-i18n="lbl_servo_position">Servo Position</span>: <span id="gd-servo-val">--</span> %</label>
-                        <input type="range" min="0" max="100" step="0.1" value="0" class="slider" id="gd-servo-slider" disabled style="width:100%;">
+                        <input type="range" min="0" max="100" step="0.1" value="0" id="gd-servo-slider" disabled>
                     </div>
                 </div>
                 <button id="gd-start" type="button" class="act-btn" onclick="gearDefStart()" data-i18n="gd_start" style="background:color-mix(in srgb, var(--warning) 60%, black);">Start</button>
@@ -1612,7 +1620,7 @@
                         <span data-i18n="lbl_steering">Steering</span>
                         <span id="steering-value">0%</span>
                     </div>
-                    <input type="range" min="-100" max="100" value="0" class="slider" id="steering-slider">
+                    <input type="range" min="-100" max="100" value="0" id="steering-slider">
                     <div style="display: flex; gap: 12px; align-items: center; margin-top: 12px; margin-bottom: 8px;">
                         <button id="steer-test-left" onclick="steerTest(-100)" data-i18n="steer_test_left" style="flex:1; padding:12px 8px; border-radius:6px; border:none; background:var(--secondary); color:var(--foreground); cursor:pointer;">⟸ Left</button>
                         <button id="steer-test-center" onclick="steerTest(0)" data-i18n="steer_test_center" style="flex:1; padding:12px 8px; border-radius:6px; border:none; background:var(--secondary); color:var(--foreground); cursor:pointer;">Center</button>
@@ -1626,7 +1634,7 @@
                         <span data-i18n="lbl_throttle">Throttle</span>
                         <span><span id="throttle-value">0%</span><span id="throttle-gov-sp" style="color: var(--info);"></span></span>
                     </div>
-                    <input type="range" min="0" max="100" value="0" class="slider" id="throttle-slider">
+                    <input type="range" min="0" max="100" value="0" id="throttle-slider">
                 </div>
 
                 <div class="slider-container">
@@ -1634,7 +1642,7 @@
                         <span data-i18n="lbl_brake">Brake</span>
                         <span><span id="brake-value">0%</span> <span id="brake-slider-state" style="font-size: 0.85em; color: var(--muted-foreground);"></span></span>
                     </div>
-                    <input type="range" min="0" max="100" value="0" class="slider" id="brake-slider">
+                    <input type="range" min="0" max="100" value="0" id="brake-slider">
                 </div>
             </div>
             <!-- Ignition & Lighting Control -->
@@ -1720,16 +1728,17 @@
                 <div style="margin-top: 16px;">
                     <label data-i18n="lbl_brake_travel" for="pbrake-travel-slider" style="font-size: 0.8em; color: var(--muted-foreground);">Full travel time</label>
                     <div style="display: flex; gap: 8px; align-items: center; margin-top: 4px;">
-                        <input type="range" min="1000" max="5000" step="100" value="2000" id="pbrake-travel-slider" style="flex:1; min-width:0; height: 28px;">
+                        <input type="range" min="1000" max="5000" step="100" value="2000" id="pbrake-travel-slider" style="flex:1; min-width:0;">
                         <span id="pbrake-travel-val" style="color:var(--foreground); min-width:4.5em; text-align:right; white-space: nowrap;">2000 ms</span>
                     </div>
                 </div>
                 <div style="margin-top: 16px;">
                     <label data-i18n="lbl_pbrake_pass" for="pbrake-pass-slider" style="font-size: 0.8em; color: var(--muted-foreground);">Throttle release point (share of travel when releasing)</label>
                     <div style="display: flex; gap: 8px; align-items: center; margin-top: 4px;">
-                        <input type="range" min="20" max="100" step="5" value="50" id="pbrake-pass-slider" style="flex:1; min-width:0; height: 28px;">
-                        <span id="pbrake-pass-val" style="color:var(--foreground); text-align:right; white-space: nowrap;">50 % ≈ 1000 ms</span>
+                        <input type="range" min="20" max="100" step="5" value="50" id="pbrake-pass-slider" style="flex:1; min-width:0;">
+                        <span id="pbrake-pass-val" style="color:var(--foreground); min-width:4.5em; text-align:right; white-space: nowrap;">50 %</span>
                     </div>
+                    <div id="pbrake-pass-ms" style="margin-top: 4px; font-size: 0.8em; color: var(--foreground);">≈ 1000 ms</div>
                     <div data-i18n="pbrake_pass_hint" style="margin-top: 4px; font-size: 0.75em; color: var(--muted-foreground); line-height: 1.4;">The throttle stays at idle up to this point, then opens smoothly while the brake finishes releasing. 100 % = until the run ends.</div>
                 </div>
                 <div style="margin-top: 16px;">
@@ -2111,8 +2120,9 @@
                 pbrake_warn_release: 'The parking brake will be released — on a slope the buggy may roll.',
                 pbrake_warn_invert: 'The direction will change and the state becomes unknown.',
                 lbl_pbrake_pass: 'Throttle release point (share of travel when releasing)',
-                pbrake_pass_val: '%s % ≈ %s ms',
-                pbrake_pass_val_end: '100 % — until the run ends',
+                pbrake_pass_val: '%s %',
+                pbrake_pass_ms: '≈ %s ms from the start of the release',
+                pbrake_pass_ms_end: 'until the run ends',
                 pbrake_pass_hint: 'The throttle stays at idle up to this point, then opens smoothly while the brake finishes releasing. 100 % = until the run ends.',
                 pbrake_dir_normal: 'Direction: normal',
                 pbrake_dir_inverted: 'Direction: inverted',
@@ -2784,8 +2794,9 @@
                 pbrake_warn_release: 'Стоянкове гальмо буде відпущено — на схилі багі може покотитися.',
                 pbrake_warn_invert: 'Напрямок зміниться, стан стане «невідомо».',
                 lbl_pbrake_pass: 'Точка пропуску газу (частка ходу при відпусканні)',
-                pbrake_pass_val: '%s % ≈ %s мс',
-                pbrake_pass_val_end: '100 % — до кінця ходу',
+                pbrake_pass_val: '%s %',
+                pbrake_pass_ms: '≈ %s мс від початку відпускання',
+                pbrake_pass_ms_end: 'до кінця ходу',
                 pbrake_pass_hint: 'Газ тримається на холостому до цієї точки, далі плавно відкривається, поки гальмо довідпускається. 100 % = до кінця ходу.',
                 pbrake_dir_normal: 'Напрямок: звичайний',
                 pbrake_dir_inverted: 'Напрямок: інвертований',
@@ -4538,11 +4549,15 @@
             if (el) el.textContent = t('brake_travel_val', ms);
         }
         function pbPassLabel(pct) {
+            // value column = just the %, same width as the travel row above, so both sliders line up;
+            // the time it means goes on the line under the slider
             const el = document.getElementById('pbrake-pass-val');
+            const ms = document.getElementById('pbrake-pass-ms');
             if (!el) return;
             const p = Number(pct);
-            el.textContent = (p >= 100) ? t('pbrake_pass_val_end')
-                                        : t('pbrake_pass_val', p, Math.round(pbTravelInUse * p / 100));
+            el.textContent = t('pbrake_pass_val', p);
+            if (ms) ms.textContent = (p >= 100) ? t('pbrake_pass_ms_end')
+                                                : t('pbrake_pass_ms', Math.round(pbTravelInUse * p / 100));
         }
         function pbInvertLabel() {
             const btn = document.getElementById('pbrake-invert-btn');

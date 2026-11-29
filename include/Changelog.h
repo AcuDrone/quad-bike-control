@@ -14,6 +14,13 @@
  * When bumping FIRMWARE_VERSION in Constants.h, add an entry here.
  */
 static const char CHANGELOG_JSON[] = R"JSON({"releases":[
+{"version":"1.6.6","date":"2026-11-29","uk":[
+"Усі повзунки веб-сторінки (на квадроциклі й на багі) тепер мають однаковий вигляд — як повзунки керма, газу й гальма в розділі «Тести»: широка смуга й великий бігунок, зручні для пальця. Змінились повзунки в розділі «Калібрування»: швидкість поштовху керма, затримка перед запуском і час роботи стартера, тривалість омивання, гальмо, регулятор швидкості. Вимкнений повзунок — блідий. Кнопки − / + регулятора швидкості вирівняні з повзунком",
+"Нічого в поведінці машини не змінилось, перекалібрування не потрібне. Потрібно залити оновлений образ LittleFS (спершу завантажте журнал подій — заливка образу його стирає)"
+],"en":[
+"All web page sliders (on the quad and on the buggy) now look the same — like the steering, throttle and brake sliders in Tests: a wide track and a large thumb, easy to hit with a finger. Changed are the sliders in Calibration: steering jog speed, pre-crank delay and max starter time, wash duration, brake, speed governor. A disabled slider is dimmed. The speed governor − / + buttons line up with the slider",
+"Nothing in the vehicle's behaviour changes, no recalibration needed. Upload the updated LittleFS image (download the event journal first — uploading the image erases it)"
+]},
 {"version":"1.6.5","date":"2026-11-29","uk":[
 "Картка «Командні канали MAVLink» (на квадроциклі й на багі) читається з першого погляду: кермо й газ — смуги від центру (ліво / право, гальмо / газ) з числом у мкс; замість восьми чисел Кан1–Кан8 — органи керування активного пульта за назвами. DS-650: чотири «лампи» Передача / Запалювання / Arm / Фара, світяться, поки кнопку тримають. TX12: чотири рядки з поточним положенням — передача L / N / R, запалювання OFF / ACC / ON, Arm і фара вимк / ввімк. Під кожним — номер каналу й сире значення. Без пульта — сірий напис «Пульта немає»",
 "Нічого в поведінці машини не змінилось, перекалібрування не потрібне. Потрібно залити оновлений образ LittleFS (спершу завантажте журнал подій — заливка образу його стирає)"
