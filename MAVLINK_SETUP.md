@@ -473,7 +473,7 @@ assembled in `src/main.cpp`, cast to float:
 |-----|------|---------|
 | 0 | `0x01` | `EFI_DIGITAL_FLAG_WHEEL_LOCK` — lock engaged (aztec, since firmware 1.5.25: Relay_4+5+6 energized — 1.2.0–1.5.24 always 0; quad (master): front-wheel lock) |
 | 1 | `0x02` | `EFI_DIGITAL_FLAG_FRONT_LIGHT` — front light on |
-| 2 | `0x04` | `EFI_DIGITAL_FLAG_PARK_BRAKE` — parking brake **APPLIED** (aztec, X6, since firmware 1.5.29) |
+| 2 | `0x04` | `EFI_DIGITAL_FLAG_PARK_BRAKE` — parking brake **APPLIED** (aztec, since firmware 1.5.29; X7 driver since 1.6.7, X6 before) |
 | 3 | `0x08` | `EFI_DIGITAL_FLAG_PARK_BRAKE_UNSETTLED` — parking brake **APPLYING**, **RELEASING** or **UNKNOWN** (aztec, since firmware 1.5.29) |
 | 4 | `0x10` | `EFI_DIGITAL_FLAG_WASHER` — headlight washer pulse running (both vehicles, since 1.6.3); 0 after the normal end, after every abort and while the washer is not fitted |
 | 5–7 | — | unassigned, always 0 |
@@ -1084,7 +1084,7 @@ headlight are never re-applied every loop.
 
 | `param2` | `result_param2` | `progress` |
 |---|---|---|
-| 0 | capability bitmask (bits as in the table; bits 7–15 = 0). Quad bike `0x1F` (bit5 never); buggy `0x3F`, or `0x1F` when the X6 parking-brake driver did not initialise at boot. Bit6 (headlight washer) is set only while the washer fitted switch is on (default off): quad `0x5F`, buggy `0x7F` (`0x5F` without X6). Bits 0–5 are fixed at boot; bit6 follows the switch at runtime and the query always answers the current mask | 1 (protocol version) |
+| 0 | capability bitmask (bits as in the table; bits 7–15 = 0). Quad bike `0x1F` (bit5 never); buggy `0x3F`, or `0x1F` when the X7 parking-brake driver did not initialise at boot. Bit6 (headlight washer) is set only while the washer fitted switch is on (default off): quad `0x5F`, buggy `0x7F` (`0x5F` without X7). Bits 0–5 are fixed at boot; bit6 follows the switch at runtime and the query always answers the current mask | 1 (protocol version) |
 | 1 | firmware version `major*10000 + minor*100 + patch` (1.5.30 → 10530) | 0 |
 | 2 | hardware version: bits 0–7 board revision (0 = `Control_v0`), bits 8–15 vehicle type (1 quad, 2 buggy), bits 16–23 relay board **detected at boot** (0 none, 1 PCA9557, 2 XL9535) | 0 |
 

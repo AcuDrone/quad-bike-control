@@ -94,8 +94,9 @@ void ParkBrakeController::startDrive(uint32_t now) {
     driver_.setSpeed((int16_t)(sign * PARK_BRAKE_DRIVE_DUTY));
     phase_ = Phase::DRIVE;
     phaseStartMs_ = now;
-    Debug::printfFeature(DebugFeature::BRAKE, "[PBRAKE] Drive %s (%s, %s) for %lu ms\n",
-                         dirName(runDir_), sign > 0 ? "RPWM GPIO5" : "LPWM GPIO4",
+    Debug::printfFeature(DebugFeature::BRAKE, "[PBRAKE] Drive %s (%s GPIO%d, %s) for %lu ms\n",
+                         dirName(runDir_), sign > 0 ? "RPWM" : "LPWM",
+                         sign > 0 ? (int)PIN_PARK_BRAKE_RPWM : (int)PIN_PARK_BRAKE_LPWM,
                          invert_ ? "inverted" : "normal", (unsigned long)runMs_);
 }
 

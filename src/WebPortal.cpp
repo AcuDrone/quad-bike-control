@@ -1075,7 +1075,7 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     doc["journal_bytes"] = telemetry.journal_bytes;   // writes off: RAM tail bytes
     doc["journal_fs"] = telemetry.journal_fs;         // journal flash-write switch
 
-    // Aztec parking brake (X6): state / da_wait tokens are static strings, stored by pointer
+    // Aztec parking brake (X7): state / da_wait tokens are static strings, stored by pointer
     doc["pbrake_state"] = telemetry.pbrake_state;
     doc["pbrake_remaining_ms"] = telemetry.pbrake_remaining_ms;
     doc["pbrake_thr_hold"] = telemetry.pbrake_thr_hold;

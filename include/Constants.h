@@ -19,17 +19,16 @@
 //
 // Pins that deliberately have NO firmware function:
 //   GPIO19/20 — native USB D-/D+ (USB-CDC console, flashing). Never assign.
-//   GPIO45    — CFG_CH9121T (LAN config strap), untouched (the CH9121T is cut off
-//               from UART0 on the aztec board, see PIN_VESC_TX below).
-//   (GPIO4/5 are no longer free: X6 carries the aztec PARKING-BRAKE BTS7960 —
-//   PIN_PARK_BRAKE_LPWM / PIN_PARK_BRAKE_RPWM below, change add-aztec-parking-brake;
-//   its IS lines on mux CH3/CH0 are not sampled. Aztec only — on master X6 is the
-//   steering VESC.)
+//   GPIO43/44 — UART0, the Prog header X1 (R63/R64 to the CH9121T are removed on
+//               the aztec board). RESERVED: no console, no UART and no log output
+//               on them (the console is USB-CDC, ARDUINO_USB_CDC_ON_BOOT=1).
+//   GPIO45    — CFG_CH9121T (LAN config strap), untouched.
 //   GPIO0/21, GPIO10-13 — spare (system LED, Hall_1 B, Hall_2/3).
 //   GPIO14 (Hall_1 A, X3) is no longer spare on aztec: it is the ECU tacho input
 //   (PIN_TACHO, change add-tacho-rpm-input).
-// GPIO43/44 (UART0) carry the steering VESC on the Prog header X1. The console is
-// USB-CDC (ARDUINO_USB_CDC_ON_BOOT=1), never UART0.
+// GPIO4/5 are NOT free: they carry the steering VESC on X6 (UART2, see PIN_VESC_TX).
+// GPIO6/7 are NOT free: they carry the aztec PARKING-BRAKE BTS7960 on X7
+// (PIN_PARK_BRAKE_LPWM / PIN_PARK_BRAKE_RPWM below).
 
 // MAVLink telemetry link (UART1 to Pixhawk TELEM, connector X9 via BSS138 shifters)
 // ⚠ Verified at 115200 only — do NOT raise the baud rate (pinout §8.3).
@@ -41,21 +40,16 @@
 // Transmission Servo (GXservo HS-1005SGT 150KG, aztec) — X8 pin 3
 #define PIN_TRANS_SERVO     GPIO_NUM_16  // LEDC Channel 2
 
-// Steering Actuator — driven by a Flipsky 75200 VESC over UART0 (brushed-DC mode).
+// Steering Actuator — driven by a Flipsky 75200 VESC over UART2 (brushed-DC mode).
 // See "VESC STEERING DRIVER CONFIGURATION" below. The former BTS7960 steering PWM
 // pins (GPIO17/18) and their LEDC channels (6/7) are fully released: GPIO17/18 are
-// now the MAVLink UART and LEDC 6/7 drive the aztec parking brake on X6.
+// now the MAVLink UART and LEDC 6/7 drive the aztec parking brake on X7.
 
-// VESC steering driver UART (UART_NUM_0; UART1 = MAVLink, UART2 unused).
-// Prog header X1 (TxD/RxD, 3.3V direct through 510R R13/R14, no level shifters).
-// HARDWARE PRECONDITION (aztec board): R63/R64 (100R links GPIO43/44 -> CH9121T)
-// are REMOVED, so UART0 reaches only X1. With them fitted the LAN chip would fight
-// the VESC on GPIO44. X6 (GPIO4/5) carries the parking-brake BTS7960 (see below).
-// The ROM bootloader still prints on GPIO43 at reset (the VESC ignores unframed
-// bytes); runtime core/IDF logging is kept off UART0 in setup() (main.cpp).
-#define PIN_VESC_TX         GPIO_NUM_43   // UART0 TX -> VESC RX (X1 TxD)
-#define PIN_VESC_RX         GPIO_NUM_44   // UART0 RX <- VESC TX (X1 RxD); internal pull-up set in VescMotorDriver::begin()
-#define VESC_UART_NUM       0             // UART_NUM_0
+// VESC steering driver UART (UART_NUM_2; UART0 reserved for LAN, UART1 = MAVLink)
+// Connector X6 via BSS138 shifters — 115200 only (pinout §8.3).
+#define PIN_VESC_TX         GPIO_NUM_4    // ESP TX -> VESC RX (X6 pin 2)
+#define PIN_VESC_RX         GPIO_NUM_5    // ESP RX <- VESC TX (X6 pin 3); internal pull-up set in VescMotorDriver::begin()
+#define VESC_UART_NUM       2             // UART_NUM_2
 #define VESC_UART_BAUD      115200        // VESC app default baud
 
 // I2C1 ("Wire") — the EXTERNAL header bus on X14: NO device fitted (the steering
@@ -69,17 +63,15 @@
 #define PIN_THROTTLE_PWM    GPIO_NUM_15  // LEDC Channel 1
 #define LEDC_CH_THROTTLE    1
 
-// X7 (GPIO6 / GPIO7, LEDC channels 4 / 5) is free on aztec: the service brake is the Bosch
-// iBooster on the CAN bus (change replace-aztec-brake-with-ibooster). Left unconfigured.
-
-// Parking-brake linear actuator (BTS7960) — X6, AZTEC ONLY (change add-aztec-parking-brake).
+// Parking-brake linear actuator (BTS7960) — X7, AZTEC ONLY (change add-aztec-parking-brake;
+// moved from X6 by move-aztec-vesc-to-x6-and-park-brake-to-x7).
 // Self-locking actuator with built-in limit switches, no position feedback: a run is timed
 // (travel + margin at full duty, then both PWM 0, no hold). The only BTS7960 on aztec: its begin()
 // configures the shared motor timer (LEDC_TIMER_1, MOTOR_PWM_FREQ 10 kHz, 8-bit). L_IS / R_IS go to the CD4051
-// mux CH3 / CH0 and are not sampled. Which pin tightens the cable is set by NVS "pbrake"/invert.
-// On master X6 is the steering VESC: never cherry-pick this into master.
-#define PIN_PARK_BRAKE_LPWM      GPIO_NUM_4   // LEDC Channel 7 (X6 pin 2)
-#define PIN_PARK_BRAKE_RPWM      GPIO_NUM_5   // LEDC Channel 6 (X6 pin 3)
+// mux CH1 (L_IS) / CH2 (R_IS) and are not sampled. Which pin tightens the cable is set by NVS
+// "pbrake"/invert. On master X7 is the quad's service brake: never cherry-pick this into master.
+#define PIN_PARK_BRAKE_LPWM      GPIO_NUM_6   // LEDC Channel 7 (X7 pin 2)
+#define PIN_PARK_BRAKE_RPWM      GPIO_NUM_7   // LEDC Channel 6 (X7 pin 3)
 #define LEDC_CH_PARK_BRAKE_RPWM  6
 #define LEDC_CH_PARK_BRAKE_LPWM  7
 
@@ -915,7 +907,7 @@ static_assert(STEER_PWM_MIN_DUTY >= STEER_PWM_TRACK_MIN_DUTY, "break-away floor 
 #define BRAKE_OLD_HOLD_NVS_KEY     "hold_pwm"
 
 // ============================================================================
-// PARKING BRAKE (aztec, X6) — change add-aztec-parking-brake
+// PARKING BRAKE (aztec, X7) — change add-aztec-parking-brake
 // ============================================================================
 // Timed runs at full duty; law in include/ParkBrakeLaw.h (keep its literals in sync — checked by
 // static_assert in src/ParkBrakeController.cpp). Owned by ParkBrakeController; the speed interlock,
@@ -1154,8 +1146,8 @@ static_assert(GEAR_SPEED_CEILING_REVERSE_MS > 0.0f && GEAR_SPEED_CEILING_REVERSE
 // ============================================================================
 
 // The console is the ESP32-S3 native USB CDC device on the board's USB-C connector
-// (build flag ARDUINO_USB_CDC_ON_BOOT=1). UART0 (GPIO43/44) is the steering VESC
-// link (X1) and must never be reclaimed for a console.
+// (build flag ARDUINO_USB_CDC_ON_BOOT=1). UART0 (GPIO43/44) is RESERVED (Prog header
+// X1; R63/R64 to the CH9121T removed on the aztec board) and must never be reclaimed for a console.
 // Baud is irrelevant for CDC but harmless; the firmware never waits for a host.
 #define SERIAL_BAUD_RATE      115200 // Serial monitor baud rate (ignored by USB-CDC)
 #define DEBUG_ENABLED         true   // Default debug output state (runtime-toggleable via Debug utility or web portal)
@@ -1343,7 +1335,7 @@ enum class InputSource {
 // Firmware version string (semantic versioning: MAJOR.MINOR.PATCH)
 // Update this constant when releasing new firmware versions, and add a matching
 // entry to include/Changelog.h — the web UI shows both.
-#define FIRMWARE_VERSION "1.6.6"
+#define FIRMWARE_VERSION "1.6.7"
 
 // Hardware this build targets. One value per hardware branch ("Control_v0" on
 // master, "DevKitC-1" on old-board). Reported next to the version in telemetry

@@ -47,7 +47,7 @@ enum class ParkBrakeResult : uint8_t {
   ALREADY_RUNNING,        // same direction already running — ignored, timer not restarted
   REVERSING,              // opposite direction was running — stop, dwell, full run the new way
   REFUSED_MOVING,         // APPLY above PARK_BRAKE_APPLY_MAX_SPEED_MS
-  REFUSED_DRIVER,         // X6 driver failed to initialise
+  REFUSED_DRIVER,         // X7 driver failed to initialise
   REFUSED_NVS             // APPLY whose moving state could not be saved
 };
 
@@ -176,7 +176,7 @@ inline ParkBrakeTransition parkBrakeTransition(ParkBrakeState state, ParkBrakeRe
 }
 
 // ---- Direction mapping (design D2) ----
-// +1 = setSpeed(+duty) = RPWM (GPIO5), -1 = setSpeed(-duty) = LPWM (GPIO4).
+// +1 = setSpeed(+duty) = RPWM (GPIO7), -1 = setSpeed(-duty) = LPWM (GPIO6).
 // invert 0: APPLY → +1, RELEASE → -1; invert 1 swaps them.
 inline int8_t parkBrakeDriveSign(ParkBrakeRequest req, bool invert) {
   const int8_t s = (req == ParkBrakeRequest::APPLY) ? 1 : -1;

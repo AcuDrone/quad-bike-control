@@ -6,13 +6,14 @@ Electronic control system for an off-road vehicle, receiving commands via MAVLin
 Vehicles: the `aztec` branch targets the **ODES JUNGLECROSS 800 EFI/EPS** buggy on the same
 `Control_v0` board; `master` targets the quad bike. On aztec the transmission servo is a GXservo
 HS-1005SGT 150KG (16.8 V max supply — never on the 24V boost rail).
-On aztec the service brake is a Bosch iBooster Gen2 on the CAN bus (X7 free, In5 spare; change
+On aztec the service brake is a Bosch iBooster Gen2 on the CAN bus (In5 spare; change
 replace-aztec-brake-with-ibooster, fw 1.6.0); 1.6.x belongs to aztec, master's next minor is 1.7.0.
-The aztec steering VESC (Flipsky 75200) talks UART0 on the Prog header X1 (GPIO43 TX / GPIO44 RX);
-this requires R63/R64 (UART0 → CH9121T LAN chip) removed on the board. X6 (GPIO4/5) is free for a
-fourth BTS7960. MAVLink stays on UART1 (X9); the console is USB-CDC.
-On master (quad bike) the steering VESC stays on UART2 / X6 (GPIO4/5) and R63/R64 to the CH9121T
-stay fitted; the front-wheel lock is fitted.
+The steering VESC (Flipsky 75200) talks UART2 on X6 (GPIO4 TX / GPIO5 RX, 115200, BSS138-shifted)
+on both vehicles (aztec since fw 1.6.7; it was on UART0 / X1 in 1.2.0–1.6.6). UART0 (GPIO43/44) is
+reserved; the firmware does not need R63/R64 (UART0 → CH9121T LAN chip) removed — they stay removed
+on the buggy board and fitted on the quad board. On aztec X7 (GPIO6/7) carries the parking-brake
+BTS7960. MAVLink stays on UART1 (X9); the console is USB-CDC.
+On master (quad bike) X7 carries the service-brake BTS7960; the front-wheel lock is fitted.
 
 ## Tech Stack
 - **Platform**: ESP32-S3-WROOM-1U on the custom `Control_v0` control board (see `GPIO_PINOUT_CUSTOM_BOARD_S3.md`)
@@ -26,7 +27,7 @@ stay fitted; the front-wheel lock is fitted.
   - Service brake: on `master` (quad) a linear actuator on a BTS7960; on `aztec` (buggy, since
     1.6.0) a Bosch iBooster Gen2 on the shared CAN bus (X150, Wake from the ignition line) — no
     service brake with the ignition off
-  - aztec parking brake: a self-locking linear actuator on a BTS7960 (X6)
+  - aztec parking brake: a self-locking linear actuator on a BTS7960 (X7)
 
 ## Project Conventions
 

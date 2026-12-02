@@ -20,9 +20,9 @@ VescMotorDriver::VescMotorDriver(uint8_t uartNum)
 bool VescMotorDriver::begin(gpio_num_t rxPin, gpio_num_t txPin, uint32_t baud) {
     serial_.begin(baud, SERIAL_8N1, rxPin, txPin);
     // Weak internal pull-up on the RX pad so the line idles HIGH (UART idle level) instead of
-    // floating between bytes or while the VESC is unpowered / unplugged. On aztec X1 (GPIO44) has
-    // only the 510 R series resistor — no pull-up, capacitor or ESD on the board (change
-    // gate-obd-watchdog-and-pull-up-vesc-rx). Applied AFTER begin(), never via pinMode() before
+    // floating between bytes or while the VESC is unpowered / unplugged. The RX pad is GPIO5 on X6,
+    // behind the BSS138 shifter (as on master); the shifter's own pull-up makes this one redundant
+    // but harmless (change gate-obd-watchdog-and-pull-up-vesc-rx). Applied AFTER begin(), never via pinMode() before
     // it: Arduino-ESP32 3.3.x begin() -> uartSetPins() hands the pad to the UART through the
     // peripheral manager and IDF 5.5 uart_set_pin(), whose RX path (IOMUX for UART0/GPIO44,
     // GPIO matrix otherwise) only enables the input and enables NO pull-up (checked in the

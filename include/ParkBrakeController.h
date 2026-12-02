@@ -7,7 +7,7 @@
 #include "ParkBrakeLaw.h"
 
 /**
- * @brief Aztec parking-brake actuator on X6 (change add-aztec-parking-brake).
+ * @brief Aztec parking-brake actuator on X7 (change add-aztec-parking-brake).
  *
  * A self-locking linear actuator with built-in limit switches pulls the hand-brake cable through
  * a BTS7960 (PIN_PARK_BRAKE_RPWM / _LPWM, LEDC 6 / 7, shared LEDC_TIMER_1). There is no position

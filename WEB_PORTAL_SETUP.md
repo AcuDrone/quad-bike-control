@@ -379,7 +379,7 @@ value at a time, at most five runs per value:
 Record the final values; a default changes in code only for that vehicle's branch.
 
 **Parking brake (aztec, Tests → "🅿️ Стоянкове гальмо" / "Parking brake"):** the cable actuator on
-X6, driven by time. Applied only by an operator command (web card or GCS), never automatically;
+X7, driven by time. Applied only by an operator command (web card or GCS), never automatically;
 refused above 3 km/h. Released by the Release button / GCS, by the throttle drive-away (throttle
 > 10 % in L/H/R with the ignition on), and, **since 1.5.37, by a new service-brake press**:
 

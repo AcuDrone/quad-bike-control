@@ -14,6 +14,13 @@
  * When bumping FIRMWARE_VERSION in Constants.h, add an entry here.
  */
 static const char CHANGELOG_JSON[] = R"JSON({"releases":[
+{"version":"1.6.7","date":"2026-12-02","uk":[
+"Багі: VESC керма переходить з роз'єму X1 на X6 (як на квадроциклі), а стоянкове гальмо — з X6 на X7. Обидва джгути треба переключити разом із цією прошивкою: VESC — RX VESC ← X6 контакт 2, TX VESC → X6 контакт 3, GND ← X6 контакт 6; джгут стоянкового гальма — з X6 на X7 контакт у контакт. Інакше кермо не працює, а стоянкове гальмо не рухається",
+"Після переключення один раз відпустіть і затягніть стоянкове гальмо, дивлячись на актуатор, щоб збережений стан збігся з дійсним. Перекалібрування не потрібне, образ LittleFS заливати НЕ потрібно. На квадроциклі нічого не змінилось"
+],"en":[
+"Buggy: the steering VESC moves from connector X1 to X6 (as on the quad), and the parking brake from X6 to X7. Re-wire both harnesses together with this firmware: VESC — VESC RX ← X6 pin 2, VESC TX → X6 pin 3, GND ← X6 pin 6; the parking-brake harness from X6 to X7 pin for pin. Otherwise the steering does not work and the parking brake does not move",
+"After re-wiring, release and apply the parking brake once while watching the actuator, so the stored state matches the real one. No recalibration needed, NO LittleFS upload needed. Nothing changes on the quad"
+]},
 {"version":"1.6.6","date":"2026-11-29","uk":[
 "Усі повзунки веб-сторінки (на квадроциклі й на багі) тепер мають однаковий вигляд — як повзунки керма, газу й гальма в розділі «Тести»: широка смуга й великий бігунок, зручні для пальця. Змінились повзунки в розділі «Калібрування»: швидкість поштовху керма, затримка перед запуском і час роботи стартера, тривалість омивання, гальмо, регулятор швидкості. Вимкнений повзунок — блідий. Кнопки − / + регулятора швидкості вирівняні з повзунком",
 "Нічого в поведінці машини не змінилось, перекалібрування не потрібне. Потрібно залити оновлений образ LittleFS (спершу завантажте журнал подій — заливка образу його стирає)"

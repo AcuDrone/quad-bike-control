@@ -33,12 +33,13 @@
 | Module | ESP32-S3-WROOM-1U (u.FL / external antenna) |
 | Programming & console | USB-C, native USB (GPIO19/20), USB-CDC console |
 | Analog current sense | 8× BTS7960 IS channels → CD4051 8:1 mux → GPIO3 (ADC1) |
-| Parking brake (aztec) | BTS7960 on **X6** (GPIO4/5, LEDC ch7/ch6, 10 kHz) driving the self-locking hand-brake cable actuator — timed runs, no position feedback (fw 1.5.29). **aztec only — on master X6 is the steering VESC** |
+| Steering VESC | Flipsky 75200 on **X6** (UART2, GPIO4/5, 115200, BSS138-shifted) — the same on both vehicles (aztec since fw 1.6.7; it was on UART0 / X1 from 1.2.0) |
+| Parking brake (aztec) | BTS7960 on **X7** (GPIO6/7, LEDC ch7/ch6, 10 kHz) driving the self-locking hand-brake cable actuator — timed runs, no position feedback (fw 1.5.29; on X6 until fw 1.6.7). **aztec only — on master X7 is the quad's service brake** |
 | Digital inputs | 8× 5V opto-isolated (PC817) → PCA9557 U10 on **I2C2** (scan-verified, §4) |
 | Relays | off-board `Relay` PCB — 8× SRD-12VDC + PCA9557 @ 0x1F on **X15 / I2C2** (scan-verified, all relay functions bench-tested) |
 | 24V rail | master: off-board `Buck Boost` PCB — TL494 two-phase 12V→24V, 0-26V / 0-15A, INA180 current sense (X10). **aztec: no boost board** — the steering VESC runs from a 7s LiFePO4 pack; X10 pin 3 measures the 12 V battery |
 | CAN | MCP2515 + TJA1051T/3, **8 MHz** crystal |
-| Wired LAN | CH9121T + RJ45 (X18) — **disconnected on the aztec board** (R63/R64 removed; UART0 now drives the steering VESC on X1) |
+| Wired LAN | CH9121T + RJ45 (X18) — **disconnected on the aztec board** (R63/R64 removed; UART0 is reserved and drives nothing — the steering VESC left X1 in fw 1.6.7) |
 
 **Firmware strategy — HARD SWITCH.** `include/Constants.h` will be rewritten to this map; DevKit wiring
 is no longer supported on this branch. The implementation lands as a separate OpenSpec change — this
@@ -54,10 +55,10 @@ document is the wiring / pin reference only.
 | **1** | I2C1 SDA — X14 header, **no device fitted** (`Wire` not started) | `PIN_I2C1_SDA` — defined, unused | FREE | MOVED (was 41) |
 | **2** | I2C1 SCL — same bus | `PIN_I2C1_SCL` — defined, unused | FREE | MOVED (was 42) |
 | **3** | CD4051 8:1 mux common out (Analog_1..8 = BTS7960 IS) | `PIN_ADC_IS_MUX` — ADC1 | `PIN_THROTTLE_PWM` | NEW (input only) |
-| **4** | PWM_1 → X6 pin 2 (L_PWM) | `PIN_PARK_BRAKE_LPWM` — LEDC ch7, aztec parking brake (10 kHz) | `PIN_VESC_TX` | NEW function (aztec only; VESC moved to UART0 / X1) |
-| **5** | PWM_2 → X6 pin 3 (R_PWM) | `PIN_PARK_BRAKE_RPWM` — LEDC ch6, aztec parking brake (10 kHz) | `PIN_VESC_RX` | NEW function (aztec only; VESC moved to UART0 / X1) |
-| **6** | PWM_3 → X7 pin 2 (L_PWM) | FREE — left unconfigured (aztec 1.6.0: the service brake is the iBooster on CAN, §4) | `PIN_BRAKE_LPWM` | FREED (aztec) |
-| **7** | PWM_4 → X7 pin 3 (R_PWM) | FREE — left unconfigured (aztec 1.6.0) | `PIN_BRAKE_RPWM` | FREED (aztec) |
+| **4** | PWM_1 → X6 pin 2 (L_PWM) | `PIN_VESC_TX` — UART2 TX (same as master) | `PIN_VESC_TX` | UNCHANGED (aztec: parking brake 1.5.29–1.6.6, VESC again since 1.6.7) |
+| **5** | PWM_2 → X6 pin 3 (R_PWM) | `PIN_VESC_RX` — UART2 RX (same as master) | `PIN_VESC_RX` | UNCHANGED (aztec: parking brake 1.5.29–1.6.6, VESC again since 1.6.7) |
+| **6** | PWM_3 → X7 pin 2 (L_PWM) | `PIN_PARK_BRAKE_LPWM` — LEDC ch7, aztec parking brake (10 kHz) | `PIN_BRAKE_LPWM` | NEW function (aztec only, fw 1.6.7; free 1.6.0–1.6.6) |
+| **7** | PWM_4 → X7 pin 3 (R_PWM) | `PIN_PARK_BRAKE_RPWM` — LEDC ch6, aztec parking brake (10 kHz) | `PIN_BRAKE_RPWM` | NEW function (aztec only, fw 1.6.7; free 1.6.0–1.6.6) |
 | **8** | Opto-isolated input via 6N137 (X2, ex-"S-BUS") | `PIN_SPEED_SENSOR` — driveline speed (PCNT) ⚠ inverted, see §3/§8.9 | `PIN_MAVLINK_RX` | RE-PINNED |
 | **9** | X10 pin 3 via 200K/24K divider (aztec: 12 V battery +) | `PIN_ADC_24V` — ADC1, 12 V battery sense | `PIN_TRANS_SERVO` | NEW feature |
 | **10** | Hall_3 channel A (X5) | spare | `PIN_CAN_CS` | SPARE |
@@ -80,8 +81,8 @@ document is the wiring / pin reference only.
 | **40** | MCP2515 SPI CLK | `PIN_CAN_SCK` | FREE | MOVED (was 12) |
 | **41** | MCP2515 SPI MISO | `PIN_CAN_MISO` | `PIN_STEER_SDA` | MOVED (was 13) |
 | **42** | MCP2515 SPI MOSI | `PIN_CAN_MOSI` | `PIN_STEER_SCL` | MOVED (was 11) |
-| **43** | UART0 TX → Prog X1 TxD (510Ω R13); R63 → CH9121T **removed** on aztec | `PIN_VESC_TX` — VESC UART0 TX (X1) → VESC RX | console TX | NEW (aztec, needs R63/R64 removed) |
-| **44** | UART0 RX ← Prog X1 RxD (510Ω R14); R64 → CH9121T **removed** on aztec | `PIN_VESC_RX` — VESC UART0 RX (X1) ← VESC TX | console RX | NEW (aztec, needs R63/R64 removed) |
+| **43** | UART0 TX → Prog X1 TxD (510Ω R13); R63 → CH9121T **removed** on the buggy board | RESERVED — no function (no console, no UART, no log output) | console TX | RESERVED (aztec 1.2.0–1.6.6: VESC TX) |
+| **44** | UART0 RX ← Prog X1 RxD (510Ω R14); R64 → CH9121T **removed** on the buggy board | RESERVED — no function | console RX | RESERVED (aztec 1.2.0–1.6.6: VESC RX) |
 | **45** | `CFG_CH9121T` via BSS138 | LAN config-mode toggle — unused (CH9121T disconnected on aztec) | FREE | RESERVED ⚠ strapping |
 | **46** | `Bust_On/OFF` → X10 pin 1 | `PIN_BOOST_EN` — boost enable output (driven HIGH; nothing fitted on aztec) | FREE | NEW ⚠ strapping |
 | **47** | I2C2 SCL (BSS138 level shift) | On-board U10/U2 + X15 bus SCL (relay board) | `PIN_GEAR_HIGH` | NEW |
@@ -99,13 +100,13 @@ document is the wiring / pin reference only.
 
 | Connector | Purpose | Pinout |
 |-----------|---------|--------|
-| **X1** | Prog header — **steering VESC UART0** (aztec) | 1=3V3, 2=RESET, 3=GND, 4=TxD (GPIO43) → **VESC RX**, 5=RxD (GPIO44) ← **VESC TX**, 6=BOOT. 3.3V logic, direct through 510Ω R13/R14 (no level shifter); wire TxD/RxD/GND only, **not** 3V3. ⚠ No longer usable for UART flashing — flash over USB-C (RESET/BOOT still work) |
+| **X1** | Prog / programming header | 1=3V3, 2=RESET, 3=GND, 4=TxD (GPIO43), 5=RxD (GPIO44), 6=BOOT. 3.3V logic, direct through 510Ω R13/R14 (no level shifter). Nothing connected in normal use; UART flashing over X1 is usable again (fw 1.6.7; R63/R64 removed on the buggy board, so the CH9121T does not interfere). *History:* carried the aztec steering VESC on UART0 from fw 1.2.0 to 1.6.6 |
 | **X2** | Driveline speed sensor (12V), opto-isolated | 1 = In+, 2 = In− → 470Ω `R22` → 6N137 LED → open-collector output + pull-up → **GPIO8**. ⚠ **Inverted** (LED on → GPIO8 low) and ⚠ **needs an extra series resistor** — see below |
 | **X3** | Hall 1 — **ECU tacho input** (aztec) | 1=5V → PC817 collector, 2=Hall A (GPIO14) ← PC817 emitter, 3=Hall B (GPIO21, spare), 4=GND (unused). No pull-up — see §7a |
 | **X4** | Hall 2 — spare | 1=5V, 2=Hall A (GPIO12), 3=Hall B (GPIO13), 4=GND |
 | **X5** | Hall 3 — spare | 1=5V, 2=Hall A (GPIO10), 3=Hall B (GPIO11), 4=GND |
-| **X6** | Parking-brake BTS7960 (aztec only — on master X6 is the steering VESC) | 1=5V(fused), 2=L_PWM (GPIO4, `PIN_PARK_BRAKE_LPWM`), 3=R_PWM (GPIO5, `PIN_PARK_BRAKE_RPWM`), 4/5=L_IS/R_IS (mux CH3/CH0, **not sampled**), 6=GND. Enables hard-wired as on X7. Which pin tightens the cable is not measured yet (NVS `pbrake`/`invert`, bench task). *History:* carried the steering VESC UART2 until it moved to X1 / UART0 |
-| **X7** | BTS7960 header — **free on aztec since 1.6.0** (the X7 service-brake actuator and its harness are removed; the brake is the iBooster on CAN) | 1=5V(fused), 2=L_PWM (GPIO6), 3=R_PWM (GPIO7), 4=L_IS, 5=R_IS, 6=GND |
+| **X6** | VESC steering (UART2) — as on master | 1=5V(fused), 2=L_PWM → **VESC RX** (GPIO4 TX), 3=R_PWM → **VESC TX** (GPIO5 RX), 4/5=IS n/c (mux CH3/CH0), 6=GND. *History (aztec):* steering VESC until fw 1.2.0, parking-brake BTS7960 1.5.29–1.6.6, VESC again since 1.6.7 |
+| **X7** | Parking-brake BTS7960 (aztec only, since fw 1.6.7 — on master X7 is the quad's service brake) | 1=5V(fused), 2=L_PWM (GPIO6, `PIN_PARK_BRAKE_LPWM`), 3=R_PWM (GPIO7, `PIN_PARK_BRAKE_RPWM`), 4/5=L_IS/R_IS (CD4051 mux CH1 (L_IS) / CH2 (R_IS), **not sampled**), 6=GND. Enables hard-wired. Same actuator-header circuit as X6 (schematic `Control_v0.PDF`: X6/X7/X8 are instances of one actuator sheet). Which pin tightens the cable is NVS `pbrake`/`invert` (harness moved from X6 pin for pin). *History (aztec):* service-brake BTS7960 until 1.6.0, free 1.6.0–1.6.6 |
 | **X8** | Servos | 1=5V(fused, servo supply), 2=throttle PWM (GPIO15), 3=transmission PWM (GPIO16 — GXservo HS-1005SGT 150KG on aztec), 4/5=IS, 6=GND |
 | **X9** | MAVLink → Pixhawk TELEM | 2 → Pixhawk RX (GPIO17 TX), 3 ← Pixhawk TX (GPIO18 RX), 6=GND. ⚠ **Do NOT connect pin 1 (5V)**; leave 4/5 unconnected |
 | **X10** | Buck Boost board (master) / none (aztec) | 1 = Boost On/Off (GPIO46, unused on aztec), 2 = GND, 3 = 12 V battery + sense (no boost board on aztec; +24V measure on master) → divider → GPIO9 |
@@ -163,9 +164,9 @@ BAV199 clamp + 100n, into the CD4051 mux.
 
 | UART | RX | TX | Baud | Purpose |
 |------|----|----|------|---------|
-| UART0 | 44 | 43 | 115200 | VESC steering driver (Flipsky 75200) via Prog header X1 (aztec: R63/R64 removed). Console is USB-CDC |
+| UART0 | 44 | 43 | — | **RESERVED** — no function, no log output (aztec board: R63/R64 removed, so only X1 is on it). Console is USB-CDC |
 | UART1 | 18 | 17 | 115200 | MAVLink 2 ↔ Pixhawk TELEM (via X9) |
-| UART2 | — | — | — | Unused (GPIO4/5 / X6 now drive the aztec parking-brake BTS7960 as LEDC PWM) |
+| UART2 | 5 | 4 | 115200 | VESC steering driver (Flipsky 75200) via X6 — as on master (aztec since fw 1.6.7) |
 | — | — | — | — | No UART is free for S-BUS; **S-BUS is dropped for good** and GPIO8 (X2 opto) is now the speed-sensor pulse input |
 
 ### I2C Allocation
@@ -292,8 +293,8 @@ No new relay; Relay_7 / Relay_8 stay reserved.
 | 2 | **16** | Transmission servo | 50 Hz | 14-bit |
 | 0 / 3 | — | FREE | — | — |
 | 4 / 5 | — | FREE on aztec since 1.6.0 (were the X7 brake RPWM / LPWM on GPIO7 / 6) | — | — |
-| 6 | 5 | Parking brake RPWM (aztec, X6) | 10 kHz | 8-bit |
-| 7 | 4 | Parking brake LPWM (aztec, X6) | 10 kHz | 8-bit |
+| 6 | 7 | Parking brake RPWM (aztec, X7) | 10 kHz | 8-bit |
+| 7 | 6 | Parking brake LPWM (aztec, X7) | 10 kHz | 8-bit |
 
 Channels 6–7 use `LEDC_TIMER_1`, configured by the first `BTS7960Controller::begin()` — on aztec
 since 1.6.0 the parking brake's, the only BTS7960 left.
@@ -544,18 +545,18 @@ The LED series resistor is now **1 kΩ** (was 1.5 kΩ) for more drive margin on 
 
 ## 8. ⚠ Warnings & Bring-Up Checklist
 
-1. **GPIO43/44 (UART0) carry the steering VESC on X1.** *History:* they were shared copper between the
-   Prog connector and the CH9121T (CH9121T TXD1 through 100Ω wins over X1 through 510Ω). On the aztec
-   board **R63/R64 are removed**, so UART0 reaches only X1 — any board copy used with this firmware
-   needs the same rework. Consequences: the ROM bootloader still prints its banner on GPIO43 at reset
-   (the VESC ignores unframed bytes; runtime core/IDF logs are kept off UART0 by the firmware), and X1
-   can no longer be used for UART flashing — flash over USB-C (X1 RESET/BOOT still work).
+1. **GPIO43/44 (UART0) are RESERVED — no firmware function.** They are shared copper between the Prog
+   connector and the CH9121T (CH9121T TXD1 through 100Ω wins over X1 through 510Ω). On the buggy board
+   **R63/R64 are removed** (kept that way), so UART0 reaches only X1; the firmware no longer depends on
+   that rework (since fw 1.6.7 the steering VESC is on X6 / UART2). Runtime core/IDF logs are kept off
+   UART0 by the firmware; the ROM bootloader banner at reset reaches only X1. X1 is usable for UART
+   flashing again. *History:* fw 1.2.0–1.6.6 ran the aztec steering VESC on UART0 / X1.
 2. **Strapping pins:** GPIO0 (boot / LED), GPIO45 (`CFG_CH9121T`), GPIO46 (boost enable — 100K pulldown
    keeps the boost off through reset; verify there is no enable glitch at boot; nothing fitted on aztec), GPIO3 (JTAG source
    select strap — used as an ADC **input only**, which is fine).
-3. **PWM-header UART link (X9 MAVLink)** runs through BSS138 bidirectional level shifters with
+3. **PWM-header UART links (X6 VESC, X9 MAVLink)** run through BSS138 bidirectional level shifters with
    10K pull-ups to 5V, 1K series and 100pF. Verified workable at 115200: a logic low arrives at ~0.5V at
-   the ESP, highs reach ~5V through ~11K into the peripheral (Pixhawk TELEM pins are
+   the ESP, highs reach ~5V through ~11K into the peripheral (Pixhawk TELEM and VESC STM32 pins are
    5V-tolerant). **Do not raise the baud rate** (rise time ~1 µs) and keep cables short.
 4. **X9 pin 1 (5V) must NOT be wired to Pixhawk TELEM 5V** — both ends are supply outputs.
 5. **Hall inputs (X3/X4/X5) are scaled for 5V sensors** (×0.65 divider) and are all **spare**. A 12V
@@ -636,7 +637,7 @@ The LED series resistor is now **1 kΩ** (was 1.5 kΩ) for more drive margin on 
 | `PIN_CAN_MOSI` | GPIO 11 | **GPIO 42** |
 | `PIN_STEER_SDA` → `PIN_I2C1_SDA` | GPIO 41 | **GPIO 1** (renamed in 1.3.0; X14 empty, defined but unused) |
 | `PIN_STEER_SCL` → `PIN_I2C1_SCL` | GPIO 42 | **GPIO 2** (renamed in 1.3.0; X14 empty, defined but unused) |
-| `PIN_VESC_TX` / `PIN_VESC_RX` | GPIO 4 / 5 | **GPIO 43 / 44** (UART0, X1 — aztec) |
+| `PIN_VESC_TX` / `PIN_VESC_RX` | GPIO 4 / 5 | unchanged since fw 1.6.7 (UART2, X6 — as on master; GPIO 43 / 44 / UART0 / X1 on aztec 1.2.0–1.6.6) |
 | `PIN_BRAKE_LPWM` / `PIN_BRAKE_RPWM` | GPIO 6 / 7 | **removed on aztec in 1.6.0** (with `LEDC_CH_BRAKE_*` 4 / 5): the service brake is the iBooster on CAN; GPIO6 / 7 left unconfigured |
 
 ### New constants
@@ -649,7 +650,7 @@ The LED series resistor is now **1 kΩ** (was 1.5 kΩ) for more drive margin on 
 | `PIN_ADC_IS_MUX` | 3 | CD4051 common output — BTS7960 IS channels |
 | `PIN_SPEED_SENSOR` | 8 | Driveline speed sensor (PCNT) via the X2 6N137 opto input, inverted — from the pending speed-sensor change |
 | `PIN_TACHO` | 14 | ECU tacho input (aztec) on X3 Hall_1 A via an external PC817 emitter follower, not inverted, RISING-edge ISR (§7a) |
-| `PIN_PARK_BRAKE_LPWM` / `PIN_PARK_BRAKE_RPWM` | 4 / 5 | Aztec parking-brake BTS7960 on X6 (LEDC `LEDC_CH_PARK_BRAKE_LPWM` 7 / `LEDC_CH_PARK_BRAKE_RPWM` 6, 10 kHz, 8-bit) — aztec only |
+| `PIN_PARK_BRAKE_LPWM` / `PIN_PARK_BRAKE_RPWM` | 6 / 7 | Aztec parking-brake BTS7960 on X7 (LEDC `LEDC_CH_PARK_BRAKE_LPWM` 7 / `LEDC_CH_PARK_BRAKE_RPWM` 6, 10 kHz, 8-bit) — aztec only; GPIO 4 / 5 on X6 in fw 1.5.29–1.6.6 |
 
 Parking-brake constants (fw 1.5.29, `include/ParkBrakeLaw.h` keeps the same literals):
 `PARK_BRAKE_DRIVE_DUTY` 255, `PARK_BRAKE_TRAVEL_MS_DEFAULT` 2000 (MIN 1000 / MAX 5000),
@@ -682,7 +683,7 @@ Parking-brake constants (fw 1.5.29, `include/ParkBrakeLaw.h` keeps the same lite
 | Battery sense / telemetry | `PIN_BOOST_EN` HIGH at boot (harmless); `PIN_ADC_24V` = 12 V battery → `ecu_voltage` telemetry and MAVLink `EFI_STATUS.ignition_voltage`, web calibration `cal_bat_v` |
 | `TachoSensor` (aztec) | New: `PIN_TACHO` IRAM ISR + period averaging (`include/TachoLaw.h`), ppr in NVS `tacho`; `VehicleController` composes the effective RPM (TACHO → CAN fallback); `ENGINE_RUNNING_RPM_THRESHOLD` 1500 → 800 |
 | Console | Add `ARDUINO_USB_CDC_ON_BOOT=1` build flag (USB-CDC over USB-C) |
-| CD4051 IS mux (future) | PCA9557 U2 @ 0x1C drives A/B/C + enable; read on `PIN_ADC_IS_MUX` — brake-motor current monitoring, and the X6 IS lines (CH3 / CH0) for a current-based parking-brake end-of-travel / stall detection |
+| CD4051 IS mux (future) | PCA9557 U2 @ 0x1C drives A/B/C + enable; read on `PIN_ADC_IS_MUX` — brake-motor current monitoring, and the X7 IS lines (CH1 L_IS / CH2 R_IS) for a current-based parking-brake end-of-travel / stall detection. Full mux map (schematic): CH0 `Analog_2` (X6 R_IS), CH1 `Analog_3` (X7 L_IS), CH2 `Analog_4` (X7 R_IS), CH3 `Analog_1` (X6 L_IS), CH4 `Analog_8`, CH5 `Analog_5`, CH6 `Analog_7`, CH7 `Analog_6` (X8 → `Analog_5`/`6`, X9 → `Analog_7`/`8`) |
 
 **Source files touched by the removed constants:** `include/Constants.h`, `include/VehicleController.h`,
 `src/main.cpp`, `src/RelayController.cpp`, `src/TransmissionController.cpp`.

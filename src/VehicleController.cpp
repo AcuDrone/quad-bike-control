@@ -719,7 +719,7 @@ void VehicleController::update() {
     // not available (owner Q1 (b)). Before parkBrake_.update().
     updateParkBrakeServiceRelease();
 
-    // Aztec parking brake on X6: reverse dwell / run timer / settle.
+    // Aztec parking brake on X7: reverse dwell / run timer / settle.
     parkBrake_.update();
 }
 
@@ -822,7 +822,7 @@ void VehicleController::processWebCommand(const WebPortal::WebCommand& cmd, WebP
         processWheelLockCommand(cmd.boolValue, webPortal);
         return;
     } else if (cmd.cmd == "park_brake") {
-        // Aztec parking brake (X6): not restricted by input source, ignition or web control,
+        // Aztec parking brake (X7): not restricted by input source, ignition or web control,
         // like the lock — the actuator is on permanent battery power
         processParkBrakeCommand(cmd.strValue, webPortal);
         return;
@@ -1386,9 +1386,9 @@ void VehicleController::ignitionOffAndPersist() {
 uint16_t VehicleController::getVehicleCapsMask() const {
     // Bits 0-5 fixed at boot. Both transmissions know R/N/H/L; ignition and headlight are relay
     // functions on every build; the lock only where RELAY_WHEEL_LOCK_FITTED. Handbrake (aztec): bit5
-    // only when the X6 parking-brake driver initialised at boot (main.cpp registers the sink after
+    // only when the X7 parking-brake driver initialised at boot (main.cpp registers the sink after
     // initParkBrake()). Bit6 (headlight washer) is NOT fixed at boot: it follows the persisted washer
-    // fitted switch (buggy 0x3F not fitted, the default / 0x7F fitted; 0x1F / 0x5F without the X6
+    // fitted switch (buggy 0x3F not fitted, the default / 0x7F fitted; 0x1F / 0x5F without the X7
     // driver). Relay availability is runtime and recoverable: it gives FAILED, it does not clear bits.
     return vehicleCapsMask(true, true, true, true, isWheelLockFitted(), parkBrake_.isDriverOk(),
                            isWasherFitted());
@@ -1471,7 +1471,7 @@ VehicleCmdOutcome VehicleController::executeVehicleCommand(VehicleCmdFunction fn
         case VehicleCmdFunction::HANDBRAKE: {
             // The existing controller decides (3 km/h apply limit, any source / ignition /
             // fail-safe); no interlock here, never reason 3. Logged by commandParkBrake() as
-            // "[PBRAKE] ... accepted (gcs)". bit5 clear (no X6 driver) is UNSUPPORTED upstream.
+            // "[PBRAKE] ... accepted (gcs)". bit5 clear (no X7 driver) is UNSUPPORTED upstream.
             const ParkBrakeCommandResult r = commandParkBrake(
                 value == 1 ? ParkBrakeRequest::APPLY : ParkBrakeRequest::RELEASE, ParkBrakeSource::GCS);
             o = vehicleCmdParkBrakeAck(r.result);
@@ -1624,7 +1624,7 @@ void VehicleController::processThrottleCommand(float value, WebPortal& webPortal
 }
 
 // ============================================================================
-// AZTEC PARKING BRAKE (X6) — command entry point, drive-away release, throttle hold
+// AZTEC PARKING BRAKE (X7) — command entry point, drive-away release, throttle hold
 // ============================================================================
 
 ParkBrakeGear VehicleController::parkBrakeGear() const {

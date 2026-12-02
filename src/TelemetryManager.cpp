@@ -336,7 +336,7 @@ WebPortal::Telemetry TelemetryManager::collectTelemetry() {
     telemetry.journal_bytes = EventJournal::journalBytes();
     telemetry.journal_fs = EventJournal::flashWritesEnabled();
 
-    // Aztec parking brake (X6)
+    // Aztec parking brake (X7)
     telemetry.pbrake_state = parkBrakeStateToken(vehicleController_.getParkBrakeState());
     telemetry.pbrake_remaining_ms = vehicleController_.getParkBrakeRemainingMs();
     telemetry.pbrake_thr_hold = vehicleController_.isParkBrakeHoldingThrottle();

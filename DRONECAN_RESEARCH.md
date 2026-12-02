@@ -126,8 +126,9 @@ MAVLink parser. **Throughput (my estimate)**: 120 B ≈ 19 extended frames ≈ 3
 - **Recommendation: two buses.** Bus 1 = **TWAI ↔ Pixhawk CAN1**, DroneCAN only, 1 Mbit/s if the cable is
   short and direct (500 k is fine too). Bus 2 = MCP2515 at 500 k: OBD-II, Bosch LWS (11-bit, fixed 500 k
   **[unverified]**) and any future VESC CAN.
-- **TWAI pins**: GPIO4/5 (X6) are **no longer free**. Commit `d255b8a` reserves X6 for a 4th BTS7960
-  (`include/Constants.h:22`). TWAI routes through the GPIO matrix, so pick two other free GPIOs. Use a
+- **TWAI pins**: GPIO4/5 (X6) are **not free**: they carry the steering VESC (UART2) on both vehicles
+  (aztec again since fw 1.6.7), and X7 (GPIO6/7) carries the aztec parking-brake BTS7960. TWAI routes
+  through the GPIO matrix, so pick two other free GPIOs. Use a
   3.3 V-logic transceiver directly on the pins (TJA1051T/3 with VIO = 3.3 V, as already used, or
   SN65HVD230). **Do not route CAN through the BSS138 shifters**: their slow rising edges are risky at
   500 k–1 M **[unverified, measure]**.

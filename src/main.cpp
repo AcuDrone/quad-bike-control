@@ -27,8 +27,8 @@
 // ACTUATOR INSTANCES
 // ============================================================================
 
-// Steering Actuator (Flipsky 75200 VESC over VESC_UART_NUM — UART2 / X6 on the quad,
-// UART0 / X1 on aztec — + Bosch LWS steering-angle sensor on the shared MCP2515 CAN
+// Steering Actuator (Flipsky 75200 VESC over VESC_UART_NUM — UART2 / X6, as on the quad —
+// + Bosch LWS steering-angle sensor on the shared MCP2515 CAN
 // bus — absolute multi-turn angle, frame 0x305).
 // The VESC driver MUST be constructed before the steering controller that
 // references it (global init order is top-to-bottom within this file). The LWS is
@@ -43,9 +43,9 @@ ThrottleController throttle;
 TransmissionController transmissionActuator;
 // Service brake: Bosch iBooster Gen2 on the shared CAN bus (aztec; change
 // replace-aztec-brake-with-ibooster). No GPIO, no LEDC: its frames and rod loop run in the CAN
-// task, attached in setup() (vehicleController.initCAN()). X7 (GPIO6/7) is free.
+// task, attached in setup() (vehicleController.initCAN()).
 IboosterBrake serviceBrake;
-// Parking-brake actuator (BTS7960 on X6, aztec only — on master X6 is the steering VESC)
+// Parking-brake actuator (BTS7960 on X7, aztec only — on master X7 is the quad's service brake)
 BTS7960Controller parkBrakeActuator;
 
 // MAVLink interface to Pixhawk (TELEM2)
@@ -129,8 +129,8 @@ static void journalSnapFields(char* a, size_t capA, char* b, size_t capB) {
 // SETUP
 // ============================================================================
 
-// ESP-IDF log sink that keeps UART0 silent: UART0 (GPIO43/44) is the steering VESC
-// on aztec and the reserved CH9121T LAN-chip link on the quad bike. The IDF console
+// ESP-IDF log sink that keeps UART0 silent: UART0 (GPIO43/44, Prog header X1) is
+// RESERVED — no console, no UART and no log output on it. The IDF console
 // is UART0 (primary) + USB-Serial-JTAG (secondary) in the prebuilt sdkconfig, so
 // component ESP_LOGx output (wifi, nvs, ...) would otherwise be written onto that
 // link. Route it to the USB-CDC console only.
@@ -155,11 +155,10 @@ void setup() {
     // the vehicle must boot with no laptop attached; early output may be lost.
     Serial.begin(SERIAL_BAUD_RATE);
 
-    // UART0 (GPIO43/44) is the steering VESC on aztec / the reserved CH9121T link on
-    // the quad — never put a console or log output on it: keep every runtime log path
-    // off it before anything can log. ets_printf / ROM putc -> nowhere; ESP-IDF
-    // esp_log -> USB-CDC only. (The ROM bootloader still prints at reset; a VESC on
-    // UART0 ignores unframed bytes.)
+    // UART0 (GPIO43/44) is RESERVED — never put a console or log output on it: keep
+    // every runtime log path off it before anything can log. ets_printf / ROM putc ->
+    // nowhere; ESP-IDF esp_log -> USB-CDC only. (The ROM bootloader still prints at
+    // reset; nothing is connected to UART0.)
     uartSetDebug(NULL);
     esp_log_set_vprintf(usbOnlyLogVprintf);
 
@@ -267,12 +266,12 @@ void setup() {
         Debug::printlnFeature(DebugFeature::TRANSMISSION, "ERROR: Transmission servo failed");
     }
 
-    // Parking brake on X6 (aztec): the only BTS7960 — its begin() configures the shared motor
+    // Parking brake on X7 (aztec): the only BTS7960 — its begin() configures the shared motor
     // timer (LEDC_TIMER_1, 10 kHz, 8-bit) and leaves both outputs at zero duty; nothing is driven
     // at boot — the stored state is only restored (vehicleController.initParkBrake() below).
     if (!parkBrakeActuator.begin(PIN_PARK_BRAKE_RPWM, PIN_PARK_BRAKE_LPWM,
                                  LEDC_CH_PARK_BRAKE_RPWM, LEDC_CH_PARK_BRAKE_LPWM)) {
-        Debug::printlnFeature(DebugFeature::BRAKE, "ERROR: Park brake actuator (X6) failed — park brake commands refused");
+        Debug::printlnFeature(DebugFeature::BRAKE, "ERROR: Park brake actuator (X7) failed — park brake commands refused");
     }
     parkBrakeActuator.stop();
     vehicleController.initParkBrake();
