@@ -960,14 +960,15 @@ static_assert(STEER_PWM_MIN_DUTY >= STEER_PWM_TRACK_MIN_DUTY, "break-away floor 
 // flash's ~100 000-cycle endurance.
 #define ODO_NVS_WRITE_INTERVAL_MM     1000000ULL  // mm (1 km) of ODO growth between NVS writes
 
-// Calibration defaults (NVS namespace "speed", keys "ppr" / "circ_mm"), both
-// bench-measured on the vehicle and both settable at runtime from the web UI
+// Calibration defaults (NVS namespace "speed", keys "ppr" / "circ_mm"): the aztec's
+// calibration as supplied by the owner, both settable at runtime from the web UI
 // (speed_cal_ppr / speed_cal_circ) — no reflash needed to change them. The same namespace also
 // holds the speed-limiter floor `thr_floor` (SPEED_LIMIT_FLOOR_NVS_KEY), owned and written by
 // VehicleController, not SpeedSensor — never clear() the namespace.
-// The fitted pickup reads a 70-tooth ring, NOT discrete magnets.
-#define SPEED_DEFAULT_PULSES_PER_REV       70      // pulses per wheel revolution (toothed ring)
-#define SPEED_DEFAULT_WHEEL_CIRCUMFERENCE_MM 1990.0f  // mm (25" ATV tyre, measured roll-out)
+// (The quad bike's were 70 pulses/rev on a 70-tooth ring and 1990 mm, i.e. 28.4 mm/pulse;
+// the aztec's are 138 mm/pulse, ≈4.9× coarser.)
+#define SPEED_DEFAULT_PULSES_PER_REV       15      // pulses per wheel revolution (aztec, owner-supplied)
+#define SPEED_DEFAULT_WHEEL_CIRCUMFERENCE_MM 2070.0f  // mm wheel circumference (aztec, owner-supplied)
 
 // Accepted calibration ranges (web command validation)
 #define SPEED_PPR_MIN                 1

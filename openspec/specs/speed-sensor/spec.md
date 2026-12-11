@@ -81,7 +81,7 @@ them via web commands routed through `WebPortal::WebCommand` → `VehicleControl
   `SPEED_PPR_MIN`-`SPEED_PPR_MAX` (1-1000), or the stored `circ_mm` is outside
   `SPEED_CIRC_MIN_MM`-`SPEED_CIRC_MAX_MM` (100-10000 mm) or is NaN
 - **THEN** that stored value SHALL be ignored and the compile-time default from `Constants.h`
-  SHALL be used instead (70 pulses/rev, 1990 mm)
+  SHALL be used instead (15 pulses/rev, 2070 mm)
 - **AND** the other stored value SHALL still be applied if it is in range
 
 #### Scenario: Set pulses-per-revolution at runtime
