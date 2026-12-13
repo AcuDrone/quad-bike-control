@@ -887,7 +887,7 @@ the **same** 250 ms limiter, a held-back one stays pending and is sent on the ne
 | When | `text` | `severity` |
 |------|--------|------------|
 | The governor should govern but cannot: switch on, an effective limit, speed reading invalid, throttle input above the 5 % dead-band continuously for 2 s (`GOV_NOSPEED_WARN_DELAY_MS`). Sent on the rising edge and every 10 s (`GOV_NOSPEED_WARN_REPEAT_MS`) while it holds | `Gov: NO SPEED - direct throttle` | `MAV_SEVERITY_WARNING` (4) |
-| That condition ended because the governor became active again (speed back) — once | `Gov: speed OK - governing` | `MAV_SEVERITY_INFO` (6) |
+| That condition ended because the speed became valid and the governor is active **or in the low-speed direct zone** (`lowspeed`, since 1.6.8 — after the first wheel pulse the mode is normally `lowspeed`) — once | `Gov: speed OK - governing` | `MAV_SEVERITY_INFO` (6) |
 
 Nothing is sent when the condition ends for another reason (stick released, switch off, limit gone),
 and nothing while the stick stays in the dead-band. No other message, parameter or field changes.
@@ -1223,8 +1223,19 @@ on the buggy also the gear ceiling):
 - The throttle input — RC channel 2 above centre as decoded from `SERVO_OUTPUT_RAW`, or the web
   throttle slider — is a **speed setpoint**: ≤ 5 % = stop (idle at once), then
   `vMin + (s − 5)/95 × (L − vMin)` with `vMin = min(1.4 m/s, L/2)`, i.e. full stick = `L`. A PI loop
-  on the wheel-speed error (setpoint ramp, anti-windup, a start throttle limit while the wheels do
-  not turn) sets the throttle. Speeds above the limit cannot be commanded.
+  on the wheel-speed error (setpoint ramp, anti-windup, a take-over throttle limit — formerly
+  "start throttle limit" — while the wheels do not turn) sets the throttle. Speeds above the limit
+  cannot be commanded.
+- **Low-speed direct zone** (since 1.6.8, web settings "Governor takes over from" / "Back to direct
+  throttle below" / "Direct throttle at low speed, max"): below the take-over speed (buggy default 1.8 m/s,
+  at most 3/4 of `L`) the stick is a **direct throttle** again, capped at the ceiling (default
+  100 %), with only the ceiling limiter acting — mode `lowspeed`. At and above it the governor
+  takes over bumplessly from the throttle in use; it hands back below the release speed after
+  0.6 s, or at once on a stick ≤ 5 % or a brake below the take-over speed. A brake holds the
+  throttle at idle in the zone. Leaving the zone for any ungoverned state (switch off, no speed,
+  no limit, N / UNKNOWN clip) blends from the throttle in use at `thr_slew` (rise-only into the
+  8.5 % clip), so the throttle does not step up. Take-over speed 0 = zone off (governor from rest,
+  as before 1.6.8).
 - **The ceiling limiter stands down** while the governor is active (no double limiting); it is the
   protection in every other state, exactly as described above.
 - **Fail-open:** an invalid speed reading — also from boot until the first wheel pulse — makes the

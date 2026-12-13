@@ -1178,7 +1178,8 @@ void MavlinkInterface::report(const StateReport& state) {
 
     // Speed governor STATUSTEXT (change add-speed-governor, design D11). WARNING on the rising
     // edge of the vehicle layer's no-speed flag and every GOV_NOSPEED_WARN_REPEAT_MS while it
-    // holds; INFO once when it falls because the governor became ACTIVE (not when the stick was
+    // holds; INFO once when it falls because the governor became ACTIVE or LOWSPEED, i.e. the
+    // speed became valid in the governed conditions (not when the stick was
     // released, the switch turned off or the limit went away). Both through the shared
     // MAVLINK_STATUSTEXT_MIN_MS limiter: a message held back stays pending, never lost.
     {
@@ -1192,7 +1193,7 @@ void MavlinkInterface::report(const StateReport& state) {
             const bool wasAnnounced = (govWarnLastTx_ != 0);
             govWarnPending_ = false;
             govWarnLastTx_ = 0;
-            govInfoPending_ = wasAnnounced && state.govActive;
+            govInfoPending_ = wasAnnounced && state.govSpeedOk;
         }
         govWarnPrev_ = warn;
         if ((govWarnPending_ || govInfoPending_) &&

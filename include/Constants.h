@@ -1055,39 +1055,72 @@ static_assert(STEER_PWM_MIN_DUTY >= STEER_PWM_TRACK_MIN_DUTY, "break-away floor 
 //  FAIL-OPEN RISK: an invalid speed reading (also from boot until the first wheel pulse) makes the
 //  stick a direct throttle again — full stick = FULL THROTTLE, reached at thr_slew (≤ 1.25 s), with
 //  a web banner and a GCS STATUSTEXT warning only. Accepted by the owner (decision 4, A10 variant A).
-// Defaults (design D13): the quad bike's plant is assumed K ≈ 0.46 m/s per % at 10 km/h (≤ ≈ 0.7
-// from "today's limiter almost worked"), θ ≈ 0.6 s dead time, τ ≈ 3 s → ultimate gain Ku ≈ 18 %
-// per m/s; Kp 3.0 / Ki 1.0 keep a gain margin ≈ 5.7 on that plant and ≥ 2.0 in the worst corner.
-// The same values at every limit (no scheduling, D14).
-// aztec (buggy, 800 cc): the plant is assumed K ≈ 1.4 m/s per % at 10 km/h (design), up to 2.8 (sharp)
-// — a % is worth ≈ 3 × more speed than on the quad — θ ≈ 0.6 s, τ ≈ 3 s → Ku ≈ 3–6 % per m/s;
-// Kp 1.0 / Ki 0.35 / start 4 % keep a gain margin ≈ 2.8 on the sharp plant (the quad's 3.0 / 1.0
-// would hunt there, GM 0.9). A default applies only while its NVS key is absent; a stored value is
-// never replaced.
+// Defaults (add-speed-governor design D13): the quad bike's plant is assumed K ≈ 0.46 m/s per % at
+// 10 km/h, θ ≈ 0.6 s dead time, τ ≈ 3 s → Ku ≈ 18 % per m/s; its defaults (master / old-board)
+// are Kp 3.0 / Ki 1.0 / acc 1.0 / dec 2.5 / take-over limit 10 % and are NOT changed here.
+// aztec (buggy, 800 cc): the values below are the pilot's FIELD tuning, the only set validated on
+// the Aztec (0 → 20 km/h in ≈ 2.5 s, holds 19–22 km/h at a 20 km/h limit, gear L), adopted as
+// defaults by change add-governor-low-speed-direct-zone (design D12). They are not model-derived:
+// the archived buggy plant model (K ≈ 1.4–2.8 m/s per %, Ku ≈ 3–6 % per m/s) predicts hunting at
+// Kp 7.0, which the field does not show (re-fitting the model is a follow-up). Caveat: Kp 7.0,
+// acc 3.0 and 40 % were tuned partly to compensate for the slow governed launch that the direct
+// zone removes; Kp 7.0 turns one 0.69 m/s speed quantum into ≈ 4.8 % throttle, and acc / dec /
+// take-over limit sit on a range end (valid: the ranges are inclusive). Re-tuning is a follow-up.
+// The same values at every limit (no scheduling, D14). A default applies only while its NVS key is
+// absent or invalid; a stored value is never replaced.
 #define GOV_DEFAULTS_VEHICLE         2      // aztec (was 1 on the quad): the GOV_*_DEFAULT values below are the buggy's
 #define GOV_ENABLED_DEFAULT          false  // absent key → governor off (today's throttle path)
-#define GOV_KP_DEFAULT               1.0f   // aztec (was 3.0 on the quad); % per m/s
+#define GOV_KP_DEFAULT               7.0f   // aztec field tuning (quad: 3.0); % per m/s
 #define GOV_KP_MIN                   0.2f
 #define GOV_KP_MAX                   10.0f
-#define GOV_KI_DEFAULT               0.35f  // aztec (was 1.0 on the quad); %/s per m/s (τI = Kp / Ki ≈ 2.9 s)
+#define GOV_KI_DEFAULT               2.0f   // aztec field tuning (quad: 1.0); %/s per m/s (τI = Kp / Ki = 3.5 s)
 #define GOV_KI_MIN                   0.0f
 #define GOV_KI_MAX                   5.0f
-#define GOV_ACC_DEFAULT_MS2          1.0f   // m/s² setpoint acceleration (3.6 km/h per s), both vehicles
+#define GOV_ACC_DEFAULT_MS2          3.0f   // aztec field tuning (quad: 1.0); m/s² setpoint acceleration (10.8 km/h per s), range max
 #define GOV_ACC_MIN_MS2              0.3f
 #define GOV_ACC_MAX_MS2              3.0f
-#define GOV_DEC_DEFAULT_MS2          2.5f   // m/s² setpoint deceleration (9 km/h per s), both vehicles
+#define GOV_DEC_DEFAULT_MS2          0.5f   // aztec field tuning (quad: 2.5); m/s² setpoint deceleration (1.8 km/h per s), range min
 #define GOV_DEC_MIN_MS2              0.5f
 #define GOV_DEC_MAX_MS2              5.0f
-#define GOV_LAUNCH_DEFAULT_PCT       4.0f   // aztec (was 10 on the quad); % start throttle limit: uMax while the wheels do not turn,
-                                            // and the cap on the integrator inherited at a take-over
+#define GOV_LAUNCH_DEFAULT_PCT       40.0f  // aztec field tuning (quad: 10), range max; % take-over throttle limit
+                                            // (formerly start throttle limit; NVS key gov_launch unchanged): the cap
+                                            // on the integrator inherited at a take-over, and uMax while the wheels
+                                            // do not turn
 #define GOV_LAUNCH_MIN_PCT           1.0f
 #define GOV_LAUNCH_MAX_PCT           40.0f
 #define GOV_STICK_DEADBAND_PCT       5.0f   // % stick at or below = stop (above the RC 2 % dead-band)
 #define GOV_MIN_SETPOINT_MS          1.4f   // m/s (≈5 km/h) lowest setpoint above the dead-band, ≤ 0.5 × L
-#define GOV_STANDSTILL_MS            0.05f  // m/s reading below = wheels not turning → start throttle limit
+#define GOV_STANDSTILL_MS            0.05f  // m/s reading below = wheels not turning → take-over throttle limit as uMax
 #define GOV_MAX_GAP_MS               300    // ms without an evaluation → the next one re-primes (bumpless)
 #define GOV_NOSPEED_WARN_DELAY_MS    2000   // ms stick above the dead-band in NOSPEED before the GCS warning
 #define GOV_NOSPEED_WARN_REPEAT_MS   10000  // ms between repeats of the GCS no-speed warning
+// Low-speed direct zone (change add-governor-low-speed-direct-zone, design D2–D5). In the governed
+// conditions the stick is a DIRECT throttle (limiter path, capped at gov_dz_max) below the engage
+// speed and the governor is ACTIVE at and above it. Thresholds as readings, in speed-sensor pulses
+// per SPEED_SAMPLE_INTERVAL_MS window: with SPEED_DEFAULT_PULSES_PER_REV 15 and
+// SPEED_DEFAULT_WHEEL_CIRCUMFERENCE_MM 2070 one pulse is 138 mm, so q = 0.69 m/s per pulse per
+// 200 ms window, and a k-pulse reading is at most k × q (a longer, jittered window reads less).
+//  engage 1.8 m/s : the first window with ≥ 3 pulses (2.07 nominal, ≥ 1.8 up to a 230 ms window);
+//                   2 pulses read ≤ 1.38 and never engage.
+//  release 1.0 m/s: windows with ≤ 1 pulse (≤ 0.69); 2 pulses read ≥ 1.0 up to a 276 ms window.
+// Both sit BETWEEN quanta on purpose (design D3). They are fixed m/s values, not derived from the
+// calibration: a changed SPEED_DEFAULT_* (or a web-set ppr / circumference) moves the quanta, and
+// the web hint shows each threshold in pulses per 200 ms so the operator can check. The calibration
+// enters only through the use-time clamp releaseEff ≤ engageEff − q (SpeedGovernorLaw.h
+// govZoneThresholds(): engageEff = min(eng, 0.75 × L), releaseEff = max(0, min(rel, 0.75 × vMin,
+// engageEff − q))). Engage 0 switches the zone off (the governor exactly as before the zone).
+#define GOV_DZ_ENG_DEFAULT_MS        1.8f   // aztec; m/s (6.5 km/h) direct → governor
+#define GOV_DZ_ENG_MIN_MS            0.5f   // m/s, accepted range 0 (zone off) or 0.5–4.0
+#define GOV_DZ_ENG_MAX_MS            4.0f
+#define GOV_DZ_REL_DEFAULT_MS        1.0f   // aztec; m/s (3.6 km/h) governor → direct (after the hold)
+#define GOV_DZ_REL_MIN_MS            0.0f
+#define GOV_DZ_REL_MAX_MS            3.0f
+#define GOV_DZ_MAX_DEFAULT_PCT       100.0f // % direct-zone throttle ceiling (100 = the stick passes through)
+#define GOV_DZ_MAX_MIN_PCT           5.0f
+#define GOV_DZ_MAX_MAX_PCT           100.0f
+#define GOV_DZ_RELEASE_HOLD_MS       600    // ms below releaseEff before ACTIVE → LOWSPEED (3 sample windows)
+#define GOV_DZ_ENGAGE_MAX_FRAC       0.75f  // engageEff ≤ this × L (the governor keeps a band below the limit)
+#define GOV_DZ_RELEASE_MAX_FRAC      0.75f  // releaseEff ≤ this × vMin (below the governor's lowest setpoint)
 // NVS namespace "speed" (shared with SpeedSensor and the limiter — never clear()), owned by
 // VehicleController.
 #define GOV_ENABLED_NVS_KEY          "gov_en"      // bool
@@ -1095,7 +1128,10 @@ static_assert(STEER_PWM_MIN_DUTY >= STEER_PWM_TRACK_MIN_DUTY, "break-away floor 
 #define GOV_KI_NVS_KEY               "gov_ki"      // float, %/s per m/s
 #define GOV_ACC_NVS_KEY              "gov_acc"     // float, m/s²
 #define GOV_DEC_NVS_KEY              "gov_dec"     // float, m/s²
-#define GOV_LAUNCH_NVS_KEY           "gov_launch"  // float, %
+#define GOV_LAUNCH_NVS_KEY           "gov_launch"  // float, % (take-over throttle limit, formerly start throttle limit)
+#define GOV_DZ_ENG_NVS_KEY           "gov_dz_eng"  // float, m/s (0 = zone off)
+#define GOV_DZ_REL_NVS_KEY           "gov_dz_rel"  // float, m/s
+#define GOV_DZ_MAX_NVS_KEY           "gov_dz_max"  // float, %
 
 // Steering speed scaling. ArduPilot's own formula, scale = min(1, base / speed), moved to the
 // ESP32 because the autopilot's speed silently falls back to raw GPS ground speed whenever EKF3
@@ -1336,7 +1372,7 @@ enum class InputSource {
 // Firmware version string (semantic versioning: MAJOR.MINOR.PATCH)
 // Update this constant when releasing new firmware versions, and add a matching
 // entry to include/Changelog.h — the web UI shows both.
-#define FIRMWARE_VERSION "1.6.7"
+#define FIRMWARE_VERSION "1.6.8"
 
 // Hardware this build targets. One value per hardware branch ("Control_v0" on
 // master, "DevKitC-1" on old-board). Reported next to the version in telemetry

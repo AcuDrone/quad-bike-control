@@ -195,7 +195,7 @@ it. Cards are shown in one column.
   opening rate, speed-limit readout with the limiter and governor rows, steering authority, steering
   scaling base and bench test speed.
 - **Speed governor** ("🎯 Регулятор швидкості", since 1.5.35, right after "Speed limit and
-  steering"): the governor ON/OFF button and its five settings — see "Speed governor" below.
+  steering"): the governor ON/OFF button and its eight settings — see "Speed governor" below.
 - **Оберти (TACHO) / Tacho (RPM) calibration** (aztec): live frequency, pulses per revolution,
   tacho RPM and RPM source; reference-RPM calibration, a manual ppr select and Reset (see below).
 
@@ -303,6 +303,43 @@ then from ≈ 5 km/h (at most half the limit) up to the limit at 100 %. A closed
 speed sets the throttle; the ceiling limiter stands down meanwhile. With the switch **OFF**
 (default), or ON without a limit, the throttle path is exactly as before.
 
+- **Low-speed direct zone (since 1.6.8).** Below the take-over speed **"Регулятор вмикається від" /
+  "Governor takes over from"** (`gov_dz_eng`, default 1.8 m/s ≈ 6.5 km/h) the stick is a **direct
+  throttle** through the limiter path (as with no governor), capped at **"Прямий газ на малій
+  швидкості, макс." / "Direct throttle at low speed, max"** (`gov_dz_max`, default 100 % = no cap), so
+  moving off and creeping onto a platform have no governor delay. The governor takes over on the
+  first speed reading at or above the take-over speed, bumplessly: it starts from the throttle last
+  commanded, its integrator capped at the take-over throttle limit. It hands back to direct when the
+  reading stays below **"Повернення до прямого газу нижче" / "Back to direct throttle below"**
+  (`gov_dz_rel`, default 1.0 m/s ≈ 3.6 km/h) for 600 ms (three sensor windows) — the throttle then
+  blends to the stick value at the throttle rate — or **at once** on a stop request (stick ≤ 5 % or a
+  brake) below the take-over speed, so the next nudge is direct again. A web brake ≥ 5 % holds the
+  throttle at idle in the zone. A stick of 5 % or less is not a stop in the zone: it passes through
+  as a direct throttle of 0–5 %, as with the governor off. Leaving the zone for an ungoverned state
+  (governor switched off, no speed signal, no limit, N / UNKNOWN clip) does not step the throttle up:
+  it moves from the throttle in use to the new value at the throttle rate (into the 8.5 % clip only
+  upward; a brake keeps it at idle until released). Governor row: "мала швидкість — газ напряму (регулятор від NN км/год)"
+  / "low speed — direct throttle (governor from NN km/h)"; the limiter's "Limiting" row stays visible
+  and the web throttle slider shows "газ напряму" / "direct throttle". The zone applies in every gear
+  with a limit (L, H and R). **"Governor takes over from" = 0 switches the zone off** (the governor
+  as in 1.6.7; rollback without reflashing).
+  - **Hysteresis and the speed quantum.** The buggy's sensor gives 138 mm per pulse (15 pulses/rev,
+    2070 mm), so one speed step is 0.69 m/s per 200 ms window. The defaults sit **between** pulse
+    counts: 1.8 m/s = the first window with ≥ 3 pulses (2 pulses read ≤ 1.38 and never engage),
+    1.0 m/s = windows with ≤ 1 pulse. The two speed rows show km/h and pulses per 200 ms from the
+    stored calibration (`speed_ppr` / `speed_circ_mm`) — check it after a calibration change.
+  - **Use-time clamp** (stored values are never rewritten): `engageEff = min(eng, 0.75 × L)`,
+    `releaseEff = max(0, min(rel, 0.75 × vMin, engageEff − q))` with `vMin = min(1.4 m/s, 0.5 × L)`
+    and `q` = mm per pulse / 200 ms. At 10 km/h and above the defaults pass unchanged; at 5 km/h
+    they become ≈ 1.04 / 0.35 m/s, at 3 km/h ≈ 0.63 / 0 (then only a stop request returns to
+    direct). When the value in use differs (for any of the three clamps), the row shows "діє NN км/год
+    (скориговано прошивкою)" / "in use NN km/h (adjusted by the firmware)"; telemetry
+    `gov_dz_eng_eff` / `gov_dz_rel_eff`.
+  - **Overshoot at low limits.** At a 10 km/h limit the governor takes over at 6.5 km/h, with the
+    reading 0.2–0.3 s late, and the limiter stands down in ACTIVE: with a large stick the speed can
+    briefly exceed the limit right after the take-over. Mitigations (operator side): lower "Direct
+    throttle at low speed, max", the take-over throttle limit, or the take-over speed.
+
 - **It never brakes.** Downhill it closes to idle; the governor row then shows the badge
   **"Регулятор на холостому, швидкість вища за задану — гальмуйте" / "Governor at idle, speed above
   setpoint — brake"** (after 2 s, kept 10 s after it clears; web only).
@@ -319,7 +356,8 @@ speed sets the throttle; the ceiling limiter stands down meanwhile. With the swi
 - **Governor row** (Diagnostics "Speed" and Calibration "Speed limit and steering"): "вимкнено" /
   "off", "немає ліміту — газ напряму" / "no limit — direct throttle", "обхід (N / перемикання)" /
   "bypassed (N / shift)", "немає швидкості — газ напряму" / "no speed — direct throttle", or
-  "активний: NN км/год, газ NN %" / "active: NN km/h, throttle NN %". While it is active the
+  "мала швидкість — газ напряму (регулятор від NN км/год)" / "low speed — direct throttle (governor
+  from NN km/h)", or "активний: NN км/год, газ NN %" / "active: NN km/h, throttle NN %". While it is active the
   limiter's "Limiting" row is hidden, and the web throttle slider shows "→ NN км/год" (the setpoint).
 
 Settings (NVS `"speed"`, per vehicle, saved first and applied after a successful write; a
@@ -329,11 +367,20 @@ not by a later firmware with other defaults):
 | Setting | Command | NVS key / telemetry | Range | Default, buggy (`aztec`) | Default, quad bike (`master`, `old-board`) |
 |---|---|---|---|---|---|
 | governor on/off | `set_gov_enabled` (bool) | `gov_en` | — | off | off |
-| Kp, % per m/s | `set_gov_kp` | `gov_kp` | 0.2–10 (step 0.1) | 1.0 | 3.0 |
-| Ki, %/s per m/s | `set_gov_ki` | `gov_ki` | 0–5 (step 0.1) | 0.35 | 1.0 |
-| setpoint acceleration, m/s² | `set_gov_acc` | `gov_acc` | 0.3–3.0 (step 0.1) | 1.0 | 1.0 |
-| setpoint deceleration, m/s² | `set_gov_dec` | `gov_dec` | 0.5–5.0 (step 0.1) | 2.5 | 2.5 |
-| start throttle limit ("Стартовий газ, макс."), % | `set_gov_launch` | `gov_launch` | 1–40 (step 0.5) | 4 | 10 |
+| Kp, % per m/s | `set_gov_kp` | `gov_kp` | 0.2–10 (step 0.1) | 7.0 | 3.0 |
+| Ki, %/s per m/s | `set_gov_ki` | `gov_ki` | 0–5 (step 0.1) | 2.0 | 1.0 |
+| setpoint acceleration, m/s² | `set_gov_acc` | `gov_acc` | 0.3–3.0 (step 0.1) | 3.0 | 1.0 |
+| setpoint deceleration, m/s² | `set_gov_dec` | `gov_dec` | 0.5–5.0 (step 0.1) | 0.5 | 2.5 |
+| take-over throttle limit ("Максимальний газ при переході"; formerly start throttle limit), % | `set_gov_launch` | `gov_launch` | 1–40 (step 0.5) | 40 | 10 |
+| take-over speed ("Регулятор вмикається від"), m/s | `set_gov_dz_engage` | `gov_dz_eng` | 0 (zone off) or 0.5–4.0 (step 0.05) | 1.8 | 1.8 (after the port) |
+| back to direct below ("Повернення до прямого газу нижче"), m/s | `set_gov_dz_release` | `gov_dz_rel` | 0–3.0 (step 0.05) | 1.0 | 1.0 (after the port) |
+| direct throttle at low speed, max ("Прямий газ на малій швидкості, макс."), % | `set_gov_dz_max` | `gov_dz_max` | 5–100 (step 1) | 100 | 100 (after the port) |
+
+The buggy's Kp / Ki / acceleration / deceleration / take-over limit defaults (since 1.6.8) are the
+pilot's field values, the only set validated on the Aztec (before: 1.0 / 0.35 / 1.0 / 2.5 / 4 %); a
+board that stored its own values keeps them. The take-over throttle limit keeps its NVS key, telemetry
+key and command (`gov_launch`, `set_gov_launch`): a value stored under its old name stays in use. On
+the engage slider values between 0 and 0.5 snap to 0 or 0.5.
 
 Each setting is a slider: the label with the value in use on the right, then "−", the slider and
 "+", with the range ends written under the slider. Releasing the slider sends ONE command (nothing
@@ -346,23 +393,32 @@ in use). The switch and each setting have their own small ⓘ icon beside the la
 help for that one setting — what it is, what "more" and "less" do, and which symptom calls for
 changing it, by how much.
 Replies: "Speed governor ON/OFF", "Governor Kp set to 1.50", "Governor Kp out of range (0.2-10)",
-"Failed to save the governor setting" (same shape for Ki, acceleration, deceleration, start throttle
-limit). Accepted from any input source. Telemetry: `gov_en`, `gov_state` (`off` / `nolimit` /
-`bypass` / `nospeed` / `active`), `gov_sp` (setpoint, km/h, 0 unless active), `gov_out` (%, 0 unless
-active), `gov_sat` and the five settings.
+"Failed to save the governor setting" (same shape for Ki, acceleration, deceleration, take-over
+throttle limit — "Governor take-over throttle limit set to 40.0"); "Governor direct-zone engage set to
+1.80 m/s", "Governor direct-zone release set to 1.00 m/s", "Governor direct-zone ceiling set to
+100 %", "Governor direct-zone engage out of range (0 or 0.5-4.0 m/s)", "… release out of range
+(0-3.0 m/s)", "… ceiling out of range (5-100 %)". Accepted from any input source. Telemetry:
+`gov_en`, `gov_state` (`off` / `nolimit` / `bypass` / `nospeed` / `lowspeed` / `active`), `gov_sp`
+(setpoint, km/h, 0 unless active), `gov_out` (%, 0 unless active), `gov_sat`, the eight settings
+(`gov_dz_eng` / `gov_dz_rel` m/s, `gov_dz_max` %) and the thresholds in use `gov_dz_eng_eff` /
+`gov_dz_rel_eff` (m/s, 0 when the zone is off or there is no limit).
 
-**Field tuning** (web page only; start from this vehicle's defaults — buggy Kp 1.0 / Ki 0.35 / start
-4 %, quad bike Kp 3.0 / Ki 1.0 / start 10 %, acc 1.0 / dec 2.5 on both; check on the card that these
-are the values in use). Tune at the **10 km/h** limit first, then only check 20 and 30 km/h; one
+**Field tuning** (web page only; start from this vehicle's defaults — buggy Kp 7.0 / Ki 2.0 / acc 3.0 /
+dec 0.5 / take-over limit 40 %, quad bike Kp 3.0 / Ki 1.0 / acc 1.0 / dec 2.5 / take-over limit 10 %;
+check on the card that these are the values in use). Tune at the **10 km/h** limit first, then only check 20 and 30 km/h; one
 value at a time, at most five runs per value:
 1. *Preparation (governor OFF)*: flat ground, speed sensor calibrated; on the buggy use L. Note the
    throttle % at which the vehicle creeps, the steady throttle at 10 / 20 / 30 km/h, the response to
    a +1 % step at 10 km/h, and the stored throttle calibration (idle / full µs).
-2. *Launch*: `SPEED_MAX` 2.78 m/s (10 km/h), governor ON, stick to 100 % from rest. Does not move
-   within ≈ 2 s on a slope → raise the start throttle limit by 1 %; lurches when the clutch takes up
-   → lower it by 1 %.
+2. *Launch and take-over*: `SPEED_MAX` 2.78 m/s (10 km/h), governor ON. With the direct zone on
+   (default) the launch is direct throttle: check the take-over at ≈ 6.5 km/h — a sag (throttle
+   drop) → raise the take-over throttle limit by 5 %; an overshoot right after it → lower the
+   take-over limit by 5 % or "Direct throttle at low speed, max"; flipping between "low speed" and
+   "active" at a steady speed → lower "Back to direct throttle below". **Only with the zone off**
+   (take-over speed 0): stick to 100 % from rest; does not move within ≈ 2 s on a slope → raise the
+   take-over throttle limit by 1 %; lurches when the clutch takes up → lower it by 1 %.
 3. *Hold 30 s*: **hunts** (±1 km/h or more, period ≈ 2–4 s, throttle swinging with it) → lower Kp by
-   ≈ 20 % and set Ki = Kp / 3 (buggy 1.0 / 0.35 → 0.8 / 0.27 → 0.65 / 0.22; quad 3.0 / 1.0 → 2.4 /
+   ≈ 20 % and set Ki = Kp / 3 (buggy 7.0 / 2.0 → 5.6 / 1.9 → 4.5 / 1.5; quad 3.0 / 1.0 → 2.4 /
    0.8 → 1.9 / 0.65); never raise the throttle rate to cure it. A throttle flicker of ± 0.5 % with a
    calm speed is normal on the quad. **Slow swing** (period ≥ 5 s, throttle in single ≈ 0.3 % steps)
    → the throttle servo resolution limit: lower Ki by 0.1 and note it (a linkage using more servo

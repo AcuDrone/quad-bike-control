@@ -175,9 +175,11 @@ public:
         // --- Speed governor (change add-speed-governor, STATUSTEXT only) -----------------
         // govNoSpeed: the governor should act but cannot — switch on, limit present, speed
         // invalid, stick above the dead-band for GOV_NOSPEED_WARN_DELAY_MS (vehicle layer).
-        // govActive: the governor is ACTIVE this iteration (the recovery INFO needs it).
+        // govSpeedOk: the governor is in a speed-valid governed mode this iteration — ACTIVE or
+        // the low-speed direct zone LOWSPEED (add-governor-low-speed-direct-zone D10; the
+        // recovery INFO needs it, and after the first pulse the mode is normally LOWSPEED).
         bool        govNoSpeed;
-        bool        govActive;
+        bool        govSpeedOk;
 
         // --- Service brake (aztec iBooster, change replace-aztec-brake-with-ibooster D10) ----
         // BrakeState / IbState code (0 ASLEEP, 1 STARTING, 2 READY, 3 BRAKING, 4 RELEASING,

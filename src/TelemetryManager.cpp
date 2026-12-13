@@ -193,6 +193,11 @@ WebPortal::Telemetry TelemetryManager::collectTelemetry() {
     telemetry.gov_acc = vehicleController_.getGovAccMs2();
     telemetry.gov_dec = vehicleController_.getGovDecMs2();
     telemetry.gov_launch = vehicleController_.getGovLaunchPct();
+    telemetry.gov_dz_eng = vehicleController_.getGovDzEngMs();
+    telemetry.gov_dz_rel = vehicleController_.getGovDzRelMs();
+    telemetry.gov_dz_max = vehicleController_.getGovDzMaxPct();
+    telemetry.gov_dz_eng_eff = vehicleController_.getGovDzEngEffMs();
+    telemetry.gov_dz_rel_eff = vehicleController_.getGovDzRelEffMs();
     // Steering speed scaling: the applied scale, the base actually in use, which source that
     // base came from, and any live bench override — the four facts that explain the scale.
     telemetry.steer_scale = vehicleController_.getSteerScale();

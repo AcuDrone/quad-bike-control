@@ -8,6 +8,19 @@ static_assert(GOV_LAW_KI_MIN == GOV_KI_MIN && GOV_LAW_KI_MAX == GOV_KI_MAX, "Spe
 static_assert(GOV_LAW_ACC_MIN == GOV_ACC_MIN_MS2 && GOV_LAW_ACC_MAX == GOV_ACC_MAX_MS2, "SpeedGovernorLaw.h acc range out of sync");
 static_assert(GOV_LAW_DEC_MIN == GOV_DEC_MIN_MS2 && GOV_LAW_DEC_MAX == GOV_DEC_MAX_MS2, "SpeedGovernorLaw.h dec range out of sync");
 static_assert(GOV_LAW_LAUNCH_MIN == GOV_LAUNCH_MIN_PCT && GOV_LAW_LAUNCH_MAX == GOV_LAUNCH_MAX_PCT, "SpeedGovernorLaw.h launch range out of sync");
+static_assert(GOV_LAW_DZ_ENG_MIN == GOV_DZ_ENG_MIN_MS && GOV_LAW_DZ_ENG_MAX == GOV_DZ_ENG_MAX_MS, "SpeedGovernorLaw.h direct-zone engage range out of sync");
+static_assert(GOV_LAW_DZ_REL_MIN == GOV_DZ_REL_MIN_MS && GOV_LAW_DZ_REL_MAX == GOV_DZ_REL_MAX_MS, "SpeedGovernorLaw.h direct-zone release range out of sync");
+static_assert(GOV_LAW_DZ_MAX_MIN == GOV_DZ_MAX_MIN_PCT && GOV_LAW_DZ_MAX_MAX == GOV_DZ_MAX_MAX_PCT, "SpeedGovernorLaw.h direct-zone ceiling range out of sync");
+// Every compiled default inside its (inclusive) range (change add-governor-low-speed-direct-zone,
+// design D12): govOrDefault() returns a default without validating it.
+static_assert(GOV_KP_MIN <= GOV_KP_DEFAULT && GOV_KP_DEFAULT <= GOV_KP_MAX, "governor Kp default out of range");
+static_assert(GOV_KI_MIN <= GOV_KI_DEFAULT && GOV_KI_DEFAULT <= GOV_KI_MAX, "governor Ki default out of range");
+static_assert(GOV_ACC_MIN_MS2 <= GOV_ACC_DEFAULT_MS2 && GOV_ACC_DEFAULT_MS2 <= GOV_ACC_MAX_MS2, "governor acceleration default out of range");
+static_assert(GOV_DEC_MIN_MS2 <= GOV_DEC_DEFAULT_MS2 && GOV_DEC_DEFAULT_MS2 <= GOV_DEC_MAX_MS2, "governor deceleration default out of range");
+static_assert(GOV_LAUNCH_MIN_PCT <= GOV_LAUNCH_DEFAULT_PCT && GOV_LAUNCH_DEFAULT_PCT <= GOV_LAUNCH_MAX_PCT, "governor take-over throttle limit default out of range");
+static_assert(GOV_DZ_ENG_DEFAULT_MS == 0.0f || (GOV_DZ_ENG_MIN_MS <= GOV_DZ_ENG_DEFAULT_MS && GOV_DZ_ENG_DEFAULT_MS <= GOV_DZ_ENG_MAX_MS), "governor direct-zone engage default out of range");
+static_assert(GOV_DZ_REL_MIN_MS <= GOV_DZ_REL_DEFAULT_MS && GOV_DZ_REL_DEFAULT_MS <= GOV_DZ_REL_MAX_MS, "governor direct-zone release default out of range");
+static_assert(GOV_DZ_MAX_MIN_PCT <= GOV_DZ_MAX_DEFAULT_PCT && GOV_DZ_MAX_DEFAULT_PCT <= GOV_DZ_MAX_MAX_PCT, "governor direct-zone ceiling default out of range");
 #include <Preferences.h>
 
 // Vehicle-command gear code (VehicleCommandLaw.h: R -1, N 0, H 1, L 2) → transmission gear.
@@ -102,12 +115,21 @@ VehicleController::VehicleController(SteeringController& steering,
       govBlendActive_(false),
       govBlendPct_(0.0f),
       govBlendLastMs_(0),
+      govBlendRiseOnly_(false),
       govEnabled_(GOV_ENABLED_DEFAULT),
       govKp_(GOV_KP_DEFAULT),
       govKi_(GOV_KI_DEFAULT),
       govAccMs2_(GOV_ACC_DEFAULT_MS2),
       govDecMs2_(GOV_DEC_DEFAULT_MS2),
       govLaunchPct_(GOV_LAUNCH_DEFAULT_PCT),
+      govZone_(),
+      govZoneLastMs_(0),
+      govDzEngMs_(GOV_DZ_ENG_DEFAULT_MS),
+      govDzRelMs_(GOV_DZ_REL_DEFAULT_MS),
+      govDzMaxPct_(GOV_DZ_MAX_DEFAULT_PCT),
+      govDzLogEngMs_(-1.0f),
+      govDzLogRelMs_(-1.0f),
+      govDzLogMs_(0),
       govSatSinceMs_(0),
       govSatActive_(false),
       govSatClearedMs_(0),
@@ -411,6 +433,9 @@ bool VehicleController::initCAN(ICanPeriodicClient* periodic) {
             {GOV_ACC_NVS_KEY,    &govAccMs2_,    govAccValid,    GOV_ACC_DEFAULT_MS2},
             {GOV_DEC_NVS_KEY,    &govDecMs2_,    govDecValid,    GOV_DEC_DEFAULT_MS2},
             {GOV_LAUNCH_NVS_KEY, &govLaunchPct_, govLaunchValid, GOV_LAUNCH_DEFAULT_PCT},
+            {GOV_DZ_ENG_NVS_KEY, &govDzEngMs_,   govDzEngValid,  GOV_DZ_ENG_DEFAULT_MS},
+            {GOV_DZ_REL_NVS_KEY, &govDzRelMs_,   govDzRelValid,  GOV_DZ_REL_DEFAULT_MS},
+            {GOV_DZ_MAX_NVS_KEY, &govDzMaxPct_,  govDzMaxValid,  GOV_DZ_MAX_DEFAULT_PCT},
         };
         for (auto& r : rows) {
             const float v = prefs.getFloat(r.key, r.def);
@@ -424,8 +449,10 @@ bool VehicleController::initCAN(ICanPeriodicClient* periodic) {
         prefs.end();
     }
     Debug::printfFeature(DebugFeature::VEHICLE,
-        "[GOV] Speed governor %s, Kp %.2f, Ki %.2f, acc %.1f, dec %.1f, start limit %.1f %%\n",
-        govEnabled_ ? "ON" : "OFF", govKp_, govKi_, govAccMs2_, govDecMs2_, govLaunchPct_);
+        "[GOV] Speed governor %s, Kp %.2f, Ki %.2f, acc %.1f, dec %.1f, take-over limit %.1f %%, "
+        "direct zone engage %.2f m/s, release %.2f m/s, ceiling %.0f %%\n",
+        govEnabled_ ? "ON" : "OFF", govKp_, govKi_, govAccMs2_, govDecMs2_, govLaunchPct_,
+        govDzEngMs_, govDzRelMs_, govDzMaxPct_);
 
     // Pre-crank dwell and starter time limit, NVS "crank" (VehicleController owns them;
     // RelayController gets them RAM-only). A missing key reads as the default; an
@@ -946,6 +973,19 @@ void VehicleController::processWebCommand(const WebPortal::WebCommand& cmd, WebP
         return;
     } else if (cmd.cmd == "set_gov_launch") {
         processSetGovLaunchCommand(cmd.floatValue, webPortal);
+        return;
+    } else if (cmd.cmd == "set_gov_dz_engage" || cmd.cmd == "set_gov_dz_release" ||
+               cmd.cmd == "set_gov_dz_max") {
+        // A missing or non-numeric value must not read as 0 (for the engage speed 0 = zone off).
+        if (!cmd.hasNumber) {
+            webPortal.sendResponse(false, "Invalid value: a number is required");
+        } else if (cmd.cmd == "set_gov_dz_engage") {
+            processSetGovDzEngageCommand(cmd.floatValue, webPortal);
+        } else if (cmd.cmd == "set_gov_dz_release") {
+            processSetGovDzReleaseCommand(cmd.floatValue, webPortal);
+        } else {
+            processSetGovDzMaxCommand(cmd.floatValue, webPortal);
+        }
         return;
     } else if (cmd.cmd == "set_throttle_open_slew") {
         processSetThrottleOpenSlewCommand(cmd.floatValue, webPortal);
@@ -1686,10 +1726,12 @@ bool VehicleController::applyOperatorThrottle(float demandPct, bool bypass, bool
         throttle_.idle();   // bypasses the opening slew; the pass later ramps from idle
         // The governor's output was not applied: re-prime it from the idle just written (D8) and
         // restart a pending hand-over blend from idle, so the release does not step the throttle.
+        // The direct-zone selection restarts from the entry rule (low-speed direct zone, D2).
         if (govMode_ == GovMode::ACTIVE) {
             gov_.reset();
             govLastMs_ = 0;
         }
+        govZoneLastMs_ = 0;
         if (govBlendActive_) {
             govBlendPct_ = 0.0f;
         }
@@ -2019,9 +2061,25 @@ float VehicleController::commandThrottlePct(float demandPct, bool bypass, bool b
     const SpeedLimitEffective govEff = speedLimitNow();
     const float limitMs = govEff.limitMs;
     const bool speedValid = speedSensor_.isValid();
-    const GovMode mode = govModeSelect(govEnabled_, limitMs, bypass, speedValid);
+    GovMode mode = govModeSelect(govEnabled_, limitMs, bypass, speedValid);
+    if (mode == GovMode::ACTIVE) {
+        // Low-speed direct zone (change add-governor-low-speed-direct-zone, D2–D4): refine the
+        // governed conditions to LOWSPEED (direct throttle) or ACTIVE by the speed, with
+        // hysteresis. Entry rule after any other mode or a gap.
+        const GovZoneThresholds th = govDzThresholdsNow(limitMs);
+        logGovDzThresholds(th, now);
+        const bool governed = (govMode_ == GovMode::ACTIVE || govMode_ == GovMode::LOWSPEED);
+        const bool entering = !governed || govZoneLastMs_ == 0 || (now - govZoneLastMs_) > GOV_MAX_GAP_MS;
+        const float zoneDt = entering ? 0.0f : (now - govZoneLastMs_) / 1000.0f;
+        govZoneLastMs_ = now ? now : 1;
+        const bool stopRequested = brakeCommanded || !(demandPct > GOV_STICK_DEADBAND_PCT);
+        const bool direct = govZoneStep(govZone_, govDzEngMs_ > 0.0f, entering,
+                                        speedSensor_.getSpeedMs(), stopRequested, th.engageMs,
+                                        th.releaseMs, GOV_DZ_RELEASE_HOLD_MS / 1000.0f, zoneDt);
+        if (direct) mode = GovMode::LOWSPEED;
+    }
     if (mode != govMode_) {
-        govSetMode(mode, now, /*allowBlend=*/mode != GovMode::BYPASS);
+        govSetMode(mode, now, /*evaluated=*/true);
     }
 
     // GCS no-speed flag (design D11): should govern but cannot, stick above the dead-band for
@@ -2042,7 +2100,7 @@ float VehicleController::commandThrottlePct(float demandPct, bool bypass, bool b
         float dt = 0.0f;
         if (!gov_.primed || govLastMs_ == 0 || (now - govLastMs_) > GOV_MAX_GAP_MS) {
             // Bumpless entry (D8): from the throttle last commanded, setpoint at the measured
-            // speed, integrator capped at the start throttle limit.
+            // speed, integrator capped at the take-over throttle limit (also out of LOWSPEED, D6).
             govPrime(gov_, throttle_.getLastCommandedPct(), speedMs, govLaunchPct_);
         } else {
             dt = (now - govLastMs_) / 1000.0f;
@@ -2078,57 +2136,65 @@ float VehicleController::commandThrottlePct(float demandPct, bool bypass, bool b
         return out;
     }
 
-    // OFF / NOLIMIT / BYPASS / NOSPEED: today's path, unchanged.
-    const float today = applySpeedLimit(demandPct);
+    // OFF / NOLIMIT / BYPASS / NOSPEED: today's path, unchanged. LOWSPEED: the same path on the
+    // stick capped at the direct-zone ceiling (D5); a brake command holds idle there as in ACTIVE
+    // (D8), so leaving ACTIVE under a brake cannot re-open a standing web throttle; leaving
+    // LOWSPEED blends from the throttle last commanded (review B1 / B2), so neither the ceiling
+    // nor that idle hold steps up to the next mode's value.
+    float today = applySpeedLimit(govDirectInputPct(mode, demandPct, govDzMaxPct_));
+    if (govDirectHoldsIdle(mode, brakeCommanded)) {
+        today = 0.0f;
+    }
     if (!govBlendActive_) {
         return today;
     }
 
-    // Hand-over blend out of ACTIVE (D8): from the governor's last output toward today's value
-    // at thr_slew, either direction. A stick in the dead-band ends it at once (today's value is
-    // the stop value); a brake closes the throttle to idle at once and the blend continues from
-    // there, so releasing the brake does not step the throttle back up.
-    if (!(demandPct > GOV_STICK_DEADBAND_PCT)) {
-        govBlendActive_ = false;
-        return today;
-    }
-    float dt = (now - govBlendLastMs_) / 1000.0f;
+    // Hand-over blend out of ACTIVE or LOWSPEED (D8, review B1 / B2; govBlendEval()): toward
+    // today's value at thr_slew, either direction (rise-only into BYPASS). A stick in the
+    // dead-band ends it at once (today's value is the stop value); a brake closes the throttle to
+    // idle at once and the blend continues from there, so releasing the brake does not step the
+    // throttle back up. The first step (the mode change's own evaluation) has dt = 0.
+    const float dt = (now - govBlendLastMs_) / 1000.0f;
     govBlendLastMs_ = now;
-    if (brakeCommanded) {
-        govBlendPct_ = 0.0f;
-        return 0.0f;
-    }
-    govBlendPct_ = govBlendStep(govBlendPct_, today, limiterSlewPctS_, dt);
-    if (govBlendDone(govBlendPct_, today)) {
-        govBlendActive_ = false;
+    const GovBlendOut b = govBlendEval(govBlendActive_, govBlendPct_, govBlendRiseOnly_, today,
+                                       demandPct, GOV_STICK_DEADBAND_PCT, brakeCommanded,
+                                       limiterSlewPctS_, dt);
+    if (b.reachedTarget) {
         Debug::printlnFeature(DebugFeature::VEHICLE, "[GOV] hand-over blend done — direct throttle");
-        return today;
     }
-    return govBlendPct_;
+    return b.pct;
 }
 
-void VehicleController::govSetMode(GovMode mode, uint32_t now, bool allowBlend) {
+void VehicleController::govSetMode(GovMode mode, uint32_t now, bool evaluated) {
     if (mode == govMode_) return;
     Debug::printfFeature(DebugFeature::VEHICLE, "[GOV] mode %s -> %s\n",
                          govModeToken(govMode_), govModeToken(mode));
-    if (!allowBlend) {
-        // Into BYPASS (N / shift clip) or no evaluation at all (shift lock, calibration,
-        // fail-safe): no blend, also not one still pending — those closures apply at once.
+    // Hand-over blend (D8, review B1 / B2; govBlendOnModeChange()): leaving ACTIVE blends from the
+    // governor's last output (into LOWSPEED toward the capped direct value, D7); leaving LOWSPEED
+    // blends from the throttle last commanded (rise-only into BYPASS); into ACTIVE, into BYPASS
+    // otherwise, or with no evaluation at all (shift lock, calibration, fail-safe) no blend, also
+    // not one still pending — those closures apply at once.
+    const GovBlendDecision bd = govBlendOnModeChange(govMode_, mode, evaluated, gov_.outPct,
+                                                     throttle_.getLastCommandedPct());
+    if (bd.action == GovBlendAction::CANCEL) {
         govBlendActive_ = false;
-    } else if (govMode_ == GovMode::ACTIVE) {
-        // Leaving ACTIVE into OFF / NOLIMIT / NOSPEED: blend from the governor's last output.
+    } else if (bd.action == GovBlendAction::START) {
         govBlendActive_ = true;
-        govBlendPct_ = gov_.outPct;
+        govBlendPct_ = bd.fromPct;
+        govBlendRiseOnly_ = bd.riseOnly;
         govBlendLastMs_ = now;
-    }
-    if (mode == GovMode::ACTIVE) {
-        govBlendActive_ = false;   // the governor primes from the throttle the blend left
     }
     if (mode != GovMode::ACTIVE) {
         govUpdateSat(false, now);
     }
     gov_.reset();       // every entry into ACTIVE primes; every other mode holds nothing
     govLastMs_ = 0;
+    if (mode != GovMode::ACTIVE && mode != GovMode::LOWSPEED) {
+        // Leaving the governed conditions: the next return applies the zone's entry rule. Between
+        // LOWSPEED and ACTIVE the zone keeps its state (it made that change).
+        govZone_.reset();
+        govZoneLastMs_ = 0;
+    }
     govMode_ = mode;
 }
 
@@ -2148,7 +2214,7 @@ void VehicleController::govNotEvaluated() {
     } else {
         mode = GovMode::BYPASS;
     }
-    govSetMode(mode, now, /*allowBlend=*/false);
+    govSetMode(mode, now, /*evaluated=*/false);
 }
 
 void VehicleController::govUpdateSat(bool raw, uint32_t now) {
@@ -2198,8 +2264,8 @@ void VehicleController::processSetGovEnabledCommand(bool on, WebPortal& webPorta
     Debug::printfFeature(DebugFeature::VEHICLE, "[GOV] Speed governor %s\n", on ? "ON" : "OFF");
 }
 
-// One shape for the five tuning values: validate → persist → apply, reply with the stored value.
-#define GOV_SETTER(fn, validFn, key, member, label, rangeText, decimals)                         \
+// One shape for the governor's float settings: validate → persist → apply, reply with the stored value.
+#define GOV_SETTER(fn, validFn, key, member, label, rangeText, decimals, unit)                   \
 void VehicleController::fn(float value, WebPortal& webPortal) {                                    \
     if (!validFn(value)) {                                                                         \
         webPortal.sendResponse(false, String("Governor ") + label + " out of range (" +            \
@@ -2212,20 +2278,69 @@ void VehicleController::fn(float value, WebPortal& webPortal) {                 
     }                                                                                              \
     member = value;                                                                                \
     webPortal.sendResponse(true, String("Governor ") + label + " set to " +                        \
-                           String(value, decimals));                                               \
+                           String(value, decimals) + unit);                                        \
     Debug::printfFeature(DebugFeature::VEHICLE, "[GOV] %s set to %.2f\n", label, value);         \
 }
 
 // Range texts mirror GOV_*_MIN / _MAX (Constants.h, static_asserted against the law above).
-GOV_SETTER(processSetGovKpCommand, govKpValid, GOV_KP_NVS_KEY, govKp_, "Kp", "0.2-10", 2)
-GOV_SETTER(processSetGovKiCommand, govKiValid, GOV_KI_NVS_KEY, govKi_, "Ki", "0-5", 2)
+GOV_SETTER(processSetGovKpCommand, govKpValid, GOV_KP_NVS_KEY, govKp_, "Kp", "0.2-10", 2, "")
+GOV_SETTER(processSetGovKiCommand, govKiValid, GOV_KI_NVS_KEY, govKi_, "Ki", "0-5", 2, "")
 GOV_SETTER(processSetGovAccCommand, govAccValid, GOV_ACC_NVS_KEY, govAccMs2_, "acceleration",
-           "0.3-3.0 m/s²", 1)
+           "0.3-3.0 m/s²", 1, "")
 GOV_SETTER(processSetGovDecCommand, govDecValid, GOV_DEC_NVS_KEY, govDecMs2_, "deceleration",
-           "0.5-5.0 m/s²", 1)
+           "0.5-5.0 m/s²", 1, "")
+// Take-over throttle limit (formerly start throttle limit): command / key gov_launch unchanged.
 GOV_SETTER(processSetGovLaunchCommand, govLaunchValid, GOV_LAUNCH_NVS_KEY, govLaunchPct_,
-           "start throttle limit", "1-40 %", 1)
+           "take-over throttle limit", "1-40 %", 1, "")
+// Direct-zone settings (change add-governor-low-speed-direct-zone, D11); the reply carries the
+// unit ("… set to 1.80 m/s", "… set to 100 %").
+GOV_SETTER(processSetGovDzEngageCommand, govDzEngValid, GOV_DZ_ENG_NVS_KEY, govDzEngMs_,
+           "direct-zone engage", "0 or 0.5-4.0 m/s", 2, " m/s")
+GOV_SETTER(processSetGovDzReleaseCommand, govDzRelValid, GOV_DZ_REL_NVS_KEY, govDzRelMs_,
+           "direct-zone release", "0-3.0 m/s", 2, " m/s")
+GOV_SETTER(processSetGovDzMaxCommand, govDzMaxValid, GOV_DZ_MAX_NVS_KEY, govDzMaxPct_,
+           "direct-zone ceiling", "5-100 %", 0, " %")
 #undef GOV_SETTER
+
+GovZoneThresholds VehicleController::govDzThresholdsNow(float limitMs) const {
+    // Speed quantum q = mm per pulse / sample interval (m/s): the live calibration, so a changed
+    // pulse count or wheel moves only the engageEff − q term (D3 / D4).
+    const uint16_t ppr = speedSensor_.getPulsesPerRev();
+    const float quantumMs = (ppr > 0)
+        ? (speedSensor_.getWheelCircumferenceMm() / (float)ppr) / (float)SPEED_SAMPLE_INTERVAL_MS
+        : 0.0f;
+    return govZoneThresholds(govDzEngMs_, govDzRelMs_, limitMs, GOV_MIN_SETPOINT_MS, quantumMs,
+                             GOV_DZ_ENGAGE_MAX_FRAC, GOV_DZ_RELEASE_MAX_FRAC);
+}
+
+float VehicleController::getGovDzEngEffMs() const {
+    return govDzThresholdsNow(speedLimitNow().limitMs).engageMs;
+}
+
+float VehicleController::getGovDzRelEffMs() const {
+    return govDzThresholdsNow(speedLimitNow().limitMs).releaseMs;
+}
+
+void VehicleController::logGovDzThresholds(const GovZoneThresholds& th, uint32_t now) {
+    // Once per change of the effective thresholds, with the limiter log's hold-off and epsilon.
+    if (fabsf(th.engageMs - govDzLogEngMs_) < SPEED_LIMIT_LOG_EPSILON_MS &&
+        fabsf(th.releaseMs - govDzLogRelMs_) < SPEED_LIMIT_LOG_EPSILON_MS) {
+        return;
+    }
+    if (govDzLogMs_ != 0 && (now - govDzLogMs_) < SPEED_LIMIT_LOG_MIN_MS) {
+        return;
+    }
+    govDzLogMs_ = now ? now : 1;
+    govDzLogEngMs_ = th.engageMs;
+    govDzLogRelMs_ = th.releaseMs;
+    if (!(th.engageMs > 0.0f)) {
+        Debug::printlnFeature(DebugFeature::VEHICLE, "[GOV] Direct zone off (engage 0)");
+        return;
+    }
+    Debug::printfFeature(DebugFeature::VEHICLE,
+        "[GOV] Direct zone in use: engage %.2f m/s (%.1f km/h), release %.2f m/s (%.1f km/h)\n",
+        th.engageMs, th.engageMs * MS_TO_KMH, th.releaseMs, th.releaseMs * MS_TO_KMH);
+}
 
 void VehicleController::processSpeedCalPprCommand(float value, WebPortal& webPortal) {
     int32_t ppr = (int32_t)lroundf(value);

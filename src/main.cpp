@@ -467,7 +467,8 @@ void loop() {
     report.ignState         = vehicleController.getIgnStateCode();
     // Speed governor no-speed warning / recovery (STATUSTEXT only, change add-speed-governor).
     report.govNoSpeed       = vehicleController.isGovNoSpeedWarn();
-    report.govActive        = (vehicleController.getGovMode() == GovMode::ACTIVE);
+    report.govSpeedOk       = (vehicleController.getGovMode() == GovMode::ACTIVE ||
+                               vehicleController.getGovMode() == GovMode::LOWSPEED);
     // Service brake availability (STATUSTEXT only: LOST / FAULT / OK, change
     // replace-aztec-brake-with-ibooster D10). IServiceBrake state, cast to its uint8_t code.
     report.brakeState       = (uint8_t)serviceBrake.state();

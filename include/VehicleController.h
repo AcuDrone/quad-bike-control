@@ -448,7 +448,15 @@ public:
     float getGovKi() const { return govKi_; }
     float getGovAccMs2() const { return govAccMs2_; }
     float getGovDecMs2() const { return govDecMs2_; }
+    /** @brief Take-over throttle limit (formerly start throttle limit), %; key gov_launch */
     float getGovLaunchPct() const { return govLaunchPct_; }
+    // Low-speed direct zone (change add-governor-low-speed-direct-zone): stored settings and the
+    // effective thresholds after the use-time clamp (0 / 0 when the zone is off or no limit).
+    float getGovDzEngMs() const { return govDzEngMs_; }
+    float getGovDzRelMs() const { return govDzRelMs_; }
+    float getGovDzMaxPct() const { return govDzMaxPct_; }
+    float getGovDzEngEffMs() const;
+    float getGovDzRelEffMs() const;
     /** @brief At-idle saturation display hold (design D6), the limiter's shape and constants */
     bool isGovSatHeld() const {
         return govSatActive_ ||
@@ -707,15 +715,24 @@ private:
     GovMode  govMode_;              // mode selected in the latest evaluation (telemetry gov_state)
     uint32_t govLastMs_;            // millis() of the last ACTIVE evaluation (0 = none → prime)
     bool     govEvaluated_;         // commandThrottlePct() ran since update() last checked
-    bool     govBlendActive_;       // hand-over blend out of ACTIVE in progress (design D8)
+    bool     govBlendActive_;       // hand-over blend out of ACTIVE / LOWSPEED in progress (D8)
     float    govBlendPct_;          // blend output (%)
     uint32_t govBlendLastMs_;       // millis() of the last blend step
+    bool     govBlendRiseOnly_;     // the blend only limits a rise (out of LOWSPEED into BYPASS)
     bool     govEnabled_;           // gov_en
     float    govKp_;                // gov_kp, % per m/s
     float    govKi_;                // gov_ki, %/s per m/s
     float    govAccMs2_;            // gov_acc, m/s²
     float    govDecMs2_;            // gov_dec, m/s²
-    float    govLaunchPct_;         // gov_launch, % (start throttle limit)
+    float    govLaunchPct_;         // gov_launch, % (take-over throttle limit, formerly start throttle limit)
+    GovZoneState govZone_;          // low-speed direct zone: LOWSPEED vs ACTIVE, release hold
+    uint32_t govZoneLastMs_;        // millis() of the last zone evaluation (0 = none → entry rule)
+    float    govDzEngMs_;           // gov_dz_eng, m/s (0 = zone off)
+    float    govDzRelMs_;           // gov_dz_rel, m/s
+    float    govDzMaxPct_;          // gov_dz_max, % direct-zone throttle ceiling
+    float    govDzLogEngMs_;        // effective thresholds last logged (−1 = never)
+    float    govDzLogRelMs_;
+    uint32_t govDzLogMs_;           // millis() of the last threshold log (0 = never)
     uint32_t govSatSinceMs_;        // at-idle saturation: raw condition start (0 = not holding)
     bool     govSatActive_;         // live flag
     uint32_t govSatClearedMs_;      // display hold start (0 = never)
@@ -1200,8 +1217,10 @@ private:
 
     /**
      * @brief The one throttle function of the MAVLink and web paths (change add-speed-governor,
-     * design D1): selects the governor mode (D3); ACTIVE runs the governor (D2) and stands the
-     * ceiling limiter down (D7); every other mode runs applySpeedLimit() unchanged, passed through
+     * design D1): selects the governor mode (D3), refining the governed conditions to LOWSPEED /
+     * ACTIVE by the direct zone (add-governor-low-speed-direct-zone D2); ACTIVE runs the governor
+     * (D2) and stands the ceiling limiter down (D7); every other mode runs applySpeedLimit()
+     * unchanged (LOWSPEED on the stick capped at gov_dz_max, idle under a brake), passed through
      * the hand-over blend while one is pending (D8). With the switch OFF and no blend pending
      * this is exactly applySpeedLimit(demandPct).
      * @param demandPct throttle input after the call site's N / shift clip
@@ -1214,10 +1233,11 @@ private:
     /** @brief update(): no throttle evaluation this loop (shift lock, calibration, fail-safe…). */
     void govNotEvaluated();
     /**
-     * @brief Mode change bookkeeping: debug line, telemetry mode, governor reset; leaving ACTIVE
-     * starts the hand-over blend when allowBlend (not into BYPASS / no evaluation, D8).
+     * @brief Mode change bookkeeping: debug line, telemetry mode, governor reset; starts, keeps or
+     * cancels the hand-over blend per govBlendOnModeChange() (D8, review B1 / B2).
+     * @param evaluated false = no throttle evaluation this loop (govNotEvaluated): no blend
      */
-    void govSetMode(GovMode mode, uint32_t now, bool allowBlend);
+    void govSetMode(GovMode mode, uint32_t now, bool evaluated);
     /** @brief At-idle saturation timers (design D6). */
     void govUpdateSat(bool raw, uint32_t now);
     /** @brief Persist one float governor key to NVS "speed" (false on failure). */
@@ -1228,6 +1248,13 @@ private:
     void processSetGovAccCommand(float value, WebPortal& webPortal);
     void processSetGovDecCommand(float value, WebPortal& webPortal);
     void processSetGovLaunchCommand(float value, WebPortal& webPortal);
+    void processSetGovDzEngageCommand(float value, WebPortal& webPortal);
+    void processSetGovDzReleaseCommand(float value, WebPortal& webPortal);
+    void processSetGovDzMaxCommand(float value, WebPortal& webPortal);
+    /** @brief Effective direct-zone thresholds for limit L and the live calibration (design D4). */
+    GovZoneThresholds govDzThresholdsNow(float limitMs) const;
+    /** @brief "[GOV] Direct zone in use" once per change, with the limiter log's hold-off. */
+    void logGovDzThresholds(const GovZoneThresholds& th, uint32_t now);
 
     // Returns true when throttle should be clamped to TRANS_UNKNOWN_GEAR_THROTTLE_MAX:
     // while a gear change is active, the expected gear is NEUTRAL, or the transmission is

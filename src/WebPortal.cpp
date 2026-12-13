@@ -707,6 +707,7 @@ bool WebPortal::parseWebCommand(uint8_t* data, size_t len) {
     currentCommand.strValue = "";
     currentCommand.floatValue = 0.0f;
     currentCommand.boolValue = false;
+    currentCommand.hasNumber = false;
     currentCommand.relay = doc["relay"] | 0;   // set_relay_test relay number; 0 if absent
     if (doc.containsKey("value")) {
         if (doc["value"].is<bool>()) {
@@ -715,6 +716,7 @@ bool WebPortal::parseWebCommand(uint8_t* data, size_t len) {
             currentCommand.strValue = doc["value"].as<String>();
         } else if (doc["value"].is<float>() || doc["value"].is<int>()) {
             currentCommand.floatValue = doc["value"].as<float>();
+            currentCommand.hasNumber = true;
         }
     }
 
@@ -777,7 +779,8 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     // Pre-crank delay since 1.5.33: crank_dwell_ms, 1 scalar slot (key by pointer, ≈ 16 B of
     // memory, ≈ 22 B of JSON) — aztec worst case ≈ 8.86 KB, ≈ 0.35 KB under 9216 (size unchanged).
     // Speed governor since 1.5.35: gov_en / gov_state / gov_sp / gov_out / gov_sat / gov_kp /
-    // gov_ki / gov_acc / gov_dec / gov_launch, 10 scalar slots (keys by pointer, gov_state a
+    // gov_ki / gov_acc / gov_dec / gov_launch (the take-over throttle limit, formerly start throttle
+    // limit), 10 scalar slots (keys by pointer, gov_state a
     // static token by pointer; 6 copied number strings ≈ 28 B) ≈ 10 × 16 + 28 ≈ 0.19 KB of memory,
     // ≈ 170 B of JSON — aztec worst case ≈ 8.86 + 0.19 ≈ 9.05 KB, ≈ 0.16 KB under 9216.
     // Starter time limit since 1.5.36: crank_max_ms, 1 scalar slot (key by pointer, ≈ 16 B of
@@ -807,6 +810,10 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     // of uint16 (1 member slot + 8 element slots, nothing copied; ≈ 144 B of memory, ≤ 51 B of
     // JSON) — aztec worst case ≈ 9.55 + 0.14 ≈ 9.69 KB, ≈ 0.55 KB under 10240 (size unchanged;
     // estimate).
+    // Governor low-speed direct zone since 1.6.8: gov_dz_eng / gov_dz_rel / gov_dz_max /
+    // gov_dz_eng_eff / gov_dz_rel_eff, 5 scalar slots (keys by pointer; 4 copied number strings of
+    // ≤ 5 B each) ≈ 5 × 16 + ≈ 25 B ≈ 0.1 KB of memory, ≈ 95 B of JSON — aztec worst case
+    // ≈ 9.69 + 0.1 ≈ 9.79 KB, ≈ 0.45 KB under 10240 (size unchanged; estimate).
     // Static (single caller: the main-loop broadcast) so the larger document is off the stack.
     static StaticJsonDocument<10240> doc;
     doc.clear();
@@ -946,7 +953,14 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     doc["gov_ki"] = serialized(String(telemetry.gov_ki, 2));
     doc["gov_acc"] = serialized(String(telemetry.gov_acc, 1));
     doc["gov_dec"] = serialized(String(telemetry.gov_dec, 1));
-    doc["gov_launch"] = serialized(String(telemetry.gov_launch, 1));
+    doc["gov_launch"] = serialized(String(telemetry.gov_launch, 1));   // take-over throttle limit (key unchanged)
+    // Low-speed direct zone (change add-governor-low-speed-direct-zone): settings and the
+    // effective thresholds (0 when the zone is off or there is no limit).
+    doc["gov_dz_eng"] = serialized(String(telemetry.gov_dz_eng, 2));
+    doc["gov_dz_rel"] = serialized(String(telemetry.gov_dz_rel, 2));
+    doc["gov_dz_max"] = (int)lroundf(telemetry.gov_dz_max);
+    doc["gov_dz_eng_eff"] = serialized(String(telemetry.gov_dz_eng_eff, 2));
+    doc["gov_dz_rel_eff"] = serialized(String(telemetry.gov_dz_rel_eff, 2));
     // Steering speed scaling. These four stay in m/s, NOT km/h: the base is the same quantity
     // as the autopilot's MOT_SPD_SCA_BASE, which the operator sets in m/s in the ground station,
     // and a unit change here would make the two impossible to compare. 1.00 = not scaling.
