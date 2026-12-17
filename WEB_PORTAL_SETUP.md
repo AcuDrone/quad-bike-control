@@ -203,7 +203,7 @@ it. Cards are shown in one column.
 
 **Система / System**:
 - **System maintenance**: debug output on/off, RPM boost test, firmware upload (OTA), "What's new".
-- **Плата реле / Relay board**: Auto / PCA9557 / XL9535 selector, the active board line, a
+- **Плата реле / Relay board**: Auto / PCA9557 / XL9535 / TCA9554 (Relay_v2) selector, the active board line, a
   "Reboot to apply" note and the detection error (see "Relay board selection" below).
 - **Мережа / Network**: the access point SSID and IP address as reported by the firmware
   (read-only; network settings will be added later).
@@ -332,25 +332,35 @@ value at a time, at most five runs per value:
    in R (R ceiling 20 km/h).
 Record the final values; a default changes in code only for that vehicle's branch.
 
-**Relay board selection (System → Relay board card):** two relay boards are supported on header
-X15 / I2C2, one at a time: the custom **PCA9557** board at `0x1F` and the **XL9535-K8V5** at
-`0x20`–`0x27` (pads A0–A2, default `0x20`). The firmware picks the board **once at boot**, before any
-relay is written, from the stored setting — NVS `"relay"` / `board` (uint8: 0 = `auto`, default;
-1 = `pca9557`; 2 = `xl9535`; an absent or out-of-range value means `auto` and is not rewritten). `auto`
-uses whichever board answers; with **both** boards, **no** board or **several** XL9535 addresses on
-the bus nothing is guessed: no relay is switched on, every relay command is ignored, `io_relay_fault`
-is true and the reason is shown. A manual `pca9557` / `xl9535` selects that board when both are
-connected (it never picks between two XL9535 addresses) and is a fault if the chosen board is
-missing. The selector sends `{"cmd":"set_relay_board","value":"auto|pca9557|xl9535"}` (any input
-source, any ignition state); the firmware saves it first and replies "Relay board set to … — takes
-effect after reboot" — **the running board never changes until a reboot**. Errors: "Relay board must
-be auto, pca9557 or xl9535", "Failed to save the relay board setting". Telemetry (every frame):
-`relay_board` (`"pca9557"` / `"xl9535"` / `"none"`), `relay_board_addr` (7-bit address as an
-integer, `null` when `"none"`), `relay_board_cfg` (stored setting), `relay_board_reboot` (stored
-setting differs from the one used at boot) and `relay_board_error` (`null` or `both_found`,
-`none_found`, `multiple_xl9535`, `cfg_mismatch`, `init_failed`). Every relay write is verified on the
-expander's pins; after a relay-board reset (e.g. an XL9535 VIN glitch) the firmware re-initializes
-the board every second until the relays verify again.
+**Relay board selection (System → Relay board card):** three relay boards are supported on header
+X15 / I2C2, one at a time: the custom **PCA9557** board at `0x1F`, the **XL9535-K8V5** at
+`0x20`–`0x27` (pads A0–A2, default `0x20`) and, since 1.6.9, the owner's **Relay_v2** board with a
+**TCA9554** at `0x20`–`0x27` (as built `0x27`). The firmware picks the board **once at boot**, before
+any relay is written, from the stored setting — NVS `"relay"` / `board` (uint8: 0 = `auto`, default;
+1 = `pca9557`; 2 = `xl9535`; 3 = `tca9554` since 1.6.9; an absent or out-of-range value means `auto`
+and is not rewritten). The XL9535 and the TCA9554 share `0x20`–`0x27`: when exactly one address
+there answers, a short **read-only kind probe** (address, pointer `0x03`, pointer `0x06`, address —
+no data byte, run twice, both runs must agree; see `GPIO_PINOUT_CUSTOM_BOARD_S3.md` §6b) tells them
+apart. `auto` uses whichever board answers, and for `0x20`–`0x27` the kind the probe reports; with
+**both** boards, **no** board, **several** devices in `0x20`–`0x27`, or an inconclusive probe
+(`kind_unknown`) nothing is guessed: no relay is switched on, every relay command is ignored,
+`io_relay_fault` is true and the reason is shown. A manual `pca9557` selects that board when both
+are connected; a manual `xl9535` / `tca9554` never picks between two addresses, is a fault
+(`cfg_mismatch`) if nothing answers in `0x20`–`0x27` or the probe positively finds the other chip,
+and is the fallback when the probe is inconclusive (the chosen kind is used, with a log and journal
+warning `RELAY W board_probe`). The selector (Auto / PCA9557 / XL9535 / TCA9554 (Relay_v2)) sends
+`{"cmd":"set_relay_board","value":"auto|pca9557|xl9535|tca9554"}` (any input source, any ignition
+state); the firmware saves it first and replies "Relay board set to … — takes effect after reboot" —
+**the running board never changes until a reboot**. Errors: "Relay board must be auto, pca9557,
+xl9535 or tca9554", "Failed to save the relay board setting". Telemetry (every frame):
+`relay_board` (`"pca9557"` / `"xl9535"` / `"tca9554"` / `"none"`), `relay_board_addr` (7-bit
+address as an integer, `null` when `"none"`), `relay_board_cfg` (stored setting, incl. `"tca9554"`),
+`relay_board_reboot` (stored setting differs from the one used at boot) and `relay_board_error`
+(`null` or `both_found`, `none_found`, `multiple_xl9535` — two or more devices in `0x20`–`0x27`, the
+token is kept for compatibility —, `cfg_mismatch`, `init_failed`, `kind_unknown` since 1.6.9). Every
+relay write is verified on the expander's pins; after a relay-board reset (e.g. an XL9535 VIN
+glitch) the firmware re-initializes the latched board every second until the relays verify again
+(it never re-probes or changes the kind).
 
 **Measuring pulses per revolution (Speed sensor card):** lift the wheel off the ground, put the
 transmission in neutral and put a chalk mark on the tyre. Enter the number of turns (1–20, default

@@ -25,6 +25,12 @@
  * verify). The polarity write matters here: the PCA9557 powers up with polarity 0xF0,
  * which would invert the upper nibble of the pin read-back. BoardInputs (U10 @0x1A)
  * uses the same class through its own register methods only.
+ *
+ * TCA9554Expander (Relay_v2 relay board, @0x20..0x27) derives from this class: same four
+ * registers, only name() and the failure-scan range differ. The TCA9554 output latch —
+ * like the XL9535's — powers up 0xFF (bench), so the all-on hazard of a config-first write
+ * (IRelayPort) applies to it. Wire error codes: on this core a
+ * NACKed command byte and a NACKed address both return 4 (bench 2026-12-17).
  */
 class PCA9557Expander : public IRelayPort {
 public:

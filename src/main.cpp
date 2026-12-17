@@ -49,10 +49,12 @@ MavlinkInterface mavlinkInterface;
 // ── I2C TOPOLOGY (scan-verified; overrides the schematic's port names) ───────
 //   I2C2 (Wire1, GPIO48/47) : on-board PCA9557s — opto inputs U10 @0x1A,
 //                             CD4051 mux U2 @0x1C — + ONE relay board on X15:
-//                             PCA9557 relay board @0x1F or XL9535-K8V5 @0x20..0x27
+//                             PCA9557 relay board @0x1F, XL9535-K8V5 @0x20..0x27 or
+//                             Relay_v2 TCA9554 @0x20..0x27 (as built 0x27)
 //   I2C1 (Wire,  GPIO1/2)   : external header X14 only — no device fitted, NOT started
 // Expected boot scan: I2C2 = 0x1A 0x1C + 0x1F or one of 0x20..0x27 (the relay board is
-// selected once in RelayController::begin(), NVS "relay"/"board", default auto).
+// selected once in RelayController::begin(), NVS "relay"/"board", default auto; the XL9535
+// and the TCA9554 share 0x20..0x27 and are told apart by a read-only kind probe).
 // Wire1 runs with a I2C_TIMEOUT_MS (20 ms) transaction timeout. Only the main-owned
 // I2cBusRecovery routine restarts Wire1 after setup() (SDA/SCL unlock + Wire1.end()/begin(),
 // on bus evidence only, at most once per I2C_RECOVER_MIN_MS); no driver ever does.
@@ -64,7 +66,8 @@ MavlinkInterface mavlinkInterface;
 BoardInputs boardInputs(Wire1);
 
 // Relay Controller for ignition, starter, lights and wheel lock — I2C2 via X15,
-// PCA9557 relay board @0x1F or XL9535 relay board @0x20..0x27 (detected in begin())
+// PCA9557 relay board @0x1F, XL9535 or TCA9554 (Relay_v2) relay board @0x20..0x27
+// (detected in begin())
 RelayController relayController(Wire1);
 
 // Driveline speed sensor (12V hall via the X2 opto input, PCNT on GPIO8)
@@ -218,9 +221,10 @@ void setup() {
 
     // Enumerate the bus before any driver claims it, so a missing or mis-strapped
     // expander is obvious from the boot log alone (expected: 0x1A 0x1C + the relay board,
-    // 0x1F for the PCA9557 board or one of 0x20..0x27 for the XL9535 board).
+    // 0x1F for the PCA9557 board or one of 0x20..0x27 for the XL9535-K8V5 or the Relay_v2
+    // TCA9554 board).
     if (Debug::isEnabled()) {
-        scanI2CBus(Wire1, "I2C2 (Wire1, expect 0x1A 0x1C + 0x1F or 0x20..0x27)");
+        scanI2CBus(Wire1, "I2C2 (Wire1, expect 0x1A 0x1C + 0x1F PCA9557 or one of 0x20..0x27 XL9535/TCA9554)");
     }
 
     // Opto-isolated inputs (gear switches + brake limit sensor)

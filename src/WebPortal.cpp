@@ -709,6 +709,9 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     // Relay board selection since 1.5.24: relay_board / _addr / _cfg / _reboot / _error, 5 scalar
     // slots (keys by pointer, token values static strings by pointer, nothing copied; ≈ 80 B of
     // memory, ≤ 130 B of JSON) — worst case ≈ 8.37 KB, ≈ 0.85 KB under 9216 (size unchanged).
+    // 1.6.9 (Relay_v2 TCA9554): no new field — only new static token values ("tca9554",
+    // "kind_unknown"), stored by pointer, so the document memory is unchanged and the JSON grows
+    // by at most a few bytes ("kind_unknown" is shorter than "multiple_xl9535").
     // Pre-crank delay since 1.5.33: crank_dwell_ms, 1 scalar slot (key by pointer, ≈ 16 B of
     // memory, ≈ 22 B of JSON) — worst case ≈ 8.39 KB, ≈ 0.83 KB under 9216 (size unchanged).
     // Speed governor since 1.5.35: gov_en / gov_state / gov_sp / gov_out / gov_sat / gov_kp /

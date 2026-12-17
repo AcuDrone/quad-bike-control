@@ -14,6 +14,15 @@
  * When bumping FIRMWARE_VERSION in Constants.h, add an entry here.
  */
 static const char CHANGELOG_JSON[] = R"JSON({"releases":[
+{"version":"1.6.9","date":"2026-12-18","uk":[
+"Нова плата реле Relay_v2 (мікросхема TCA9554, на квадроциклі й на багі): прошивка керує нею так само, як платами PCA9557 і XL9535. У режимі «Авто» плата визначає її сама під час запуску: XL9535 і TCA9554 мають однакові адреси 0x20–0x27, тому прошивка розрізняє їх короткою перевіркою лише на читання, яка нічого не записує в плату. Призначення реле не змінилось: реле 7 і далі не використовується, омивач — на реле 8",
+"Якщо перевірка не може визначити тип мікросхеми, у режимі «Авто» жодне реле не вмикається, а картка «Плата реле» показує «Не вдалося визначити тип плати» — тоді оберіть XL9535 або TCA9554 (Relay_v2) вручну й перезавантажте. Якщо вручну обрана одна плата, а перевірка явно знаходить іншу, плата не використовується («Вибрана плата не відповідає шині»). Наземна станція бачить нову плату як код 3 у версії апаратури",
+"Перекалібрування не потрібне. Потрібно залити оновлений образ LittleFS (спершу завантажте журнал подій — заливка образу його стирає). На квадроциклі після 1.6.6 одразу йде 1.6.9 — версії 1.6.7 і 1.6.8 були лише для багі"
+],"en":[
+"New Relay_v2 relay board (TCA9554 chip, on the quad and on the buggy): the firmware drives it just like the PCA9557 and XL9535 boards. With “Auto” the board detects it at boot: the XL9535 and the TCA9554 share the addresses 0x20–0x27, so the firmware tells them apart with a short read-only check that writes nothing to the board. The relay assignment is unchanged: relay 7 stays unused, the washer stays on relay 8",
+"If the check cannot tell the chip type, no relay is switched on under “Auto” and the “Relay board” card shows “Board type could not be determined” — then choose XL9535 or TCA9554 (Relay_v2) by hand and reboot. If one board is chosen by hand and the check clearly finds the other, the board is not used (“The selected board does not match the bus”). The ground station sees the new board as code 3 in the hardware version",
+"No recalibration needed. Upload the updated LittleFS image (download the event journal first — uploading the image erases it). On the quad 1.6.9 follows 1.6.6 — versions 1.6.7 and 1.6.8 were buggy-only"
+]},
 {"version":"1.6.6","date":"2026-11-29","uk":[
 "Усі повзунки веб-сторінки (на квадроциклі й на багі) тепер мають однаковий вигляд — як повзунки керма, газу й гальма в розділі «Тести»: широка смуга й великий бігунок, зручні для пальця. Змінились повзунки в розділі «Калібрування»: швидкість поштовху керма, затримка перед запуском і час роботи стартера, тривалість омивання, гальмо, регулятор швидкості. Вимкнений повзунок — блідий. Кнопки − / + регулятора швидкості вирівняні з повзунком",
 "Нічого в поведінці машини не змінилось, перекалібрування не потрібне. Потрібно залити оновлений образ LittleFS (спершу завантажте журнал подій — заливка образу його стирає)"

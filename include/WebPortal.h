@@ -203,12 +203,14 @@ public:
         uint8_t io_raw;           // Raw U10 input port byte of the last good read
         bool io_relay_fault;      // Relay board (I2C2 via X15) not detected / unreachable / unverified
         // Relay board selection (all static strings, stored by pointer)
-        const char* relay_board;       // active board "pca9557" / "xl9535" / "none"
+        const char* relay_board;       // active board "pca9557" / "xl9535" / "tca9554" / "none"
         uint8_t relay_board_addr;      // active board 7-bit address; 0 → JSON null (relay_board "none")
-        const char* relay_board_cfg;   // stored setting "auto" / "pca9557" / "xl9535"
+        const char* relay_board_cfg;   // stored setting "auto" / "pca9557" / "xl9535" / "tca9554"
         bool relay_board_reboot;       // stored setting differs from the one used at boot
         const char* relay_board_error; // nullptr (JSON null) or both_found / none_found /
-                                       // multiple_xl9535 / cfg_mismatch / init_failed
+                                       // multiple_xl9535 (≥2 devices in 0x20..0x27) / cfg_mismatch /
+                                       // init_failed / kind_unknown (1.6.9: XL9535 vs TCA9554 probe
+                                       // inconclusive under auto)
 
         // Link recovery session totals + event journal size (change add-event-journal-and-link-recovery)
         uint32_t vesc_resync;     // VESC UART parser resyncs since boot

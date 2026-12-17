@@ -252,6 +252,9 @@ static void test_version_codes() {
     TEST_ASSERT_EQUAL_HEX32(0x00020100, (uint32_t)hardwareVersionCode(0, 1, 2));
     TEST_ASSERT_EQUAL_HEX32(0x00020200, (uint32_t)hardwareVersionCode(0, 2, 2));
     TEST_ASSERT_EQUAL_HEX32(0x00000100, (uint32_t)hardwareVersionCode(0, 1, 0));
+    // Relay_v2 TCA9554 = RelayBoardKind 3, since 1.6.9 (quad / buggy)
+    TEST_ASSERT_EQUAL_HEX32(0x00030100, (uint32_t)hardwareVersionCode(0, 1, 3));
+    TEST_ASSERT_EQUAL_HEX32(0x00030200, (uint32_t)hardwareVersionCode(0, 2, 3));
 }
 
 static void test_ign_state_code() {

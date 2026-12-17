@@ -1682,10 +1682,11 @@
             <!-- Relay board selection (telemetry relay_board / _addr / _cfg / _reboot / _error; applies after reboot) -->
             <div class="card">
                 <h2 class="card-title"><span data-i18n="card_relay_board">🔌 Relay board</span><button type="button" class="help-btn" onclick="openHelp('relay_board_help', 'card_relay_board')" aria-label="Help" data-i18n-title="help_label">i</button></h2>
-                <div class="gear-buttons" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 12px;">
+                <div class="gear-buttons" style="grid-template-columns: repeat(2, 1fr); margin-bottom: 12px;">
                     <button class="gear-btn" id="relay-board-auto" onclick="setRelayBoard('auto')" data-i18n="relay_board_auto" style="padding: 12px 6px; font-size: 1em;">Auto</button>
                     <button class="gear-btn" id="relay-board-pca9557" onclick="setRelayBoard('pca9557')" style="padding: 12px 6px; font-size: 1em;">PCA9557</button>
                     <button class="gear-btn" id="relay-board-xl9535" onclick="setRelayBoard('xl9535')" style="padding: 12px 6px; font-size: 1em;">XL9535</button>
+                    <button class="gear-btn" id="relay-board-tca9554" onclick="setRelayBoard('tca9554')" style="padding: 12px 6px; font-size: 1em;">TCA9554 (Relay_v2)</button>
                 </div>
                 <div class="ro-row"><span data-i18n="lbl_relay_board_active">Active board</span><span class="ro-val" id="relay-board-active">--</span></div>
                 <div id="relay-board-reboot" data-i18n="relay_board_reboot" style="display: none; margin-top: 8px; font-size: 0.85em; color: var(--warning);">Reboot to apply</div>
@@ -1926,7 +1927,7 @@
 
                 // Relay board card (System)
                 card_relay_board: '🔌 Relay board',
-                relay_board_help: 'Which relay board drives the relays: the PCA9557 board (address 0x1F) or the XL9535-K8V5 board (0x20–0x27). <b>Auto</b> detects it once at boot; if both boards, no board or several XL9535 addresses answer, no relay is switched on and the error is shown here. Choose PCA9557 or XL9535 to pick one when both are connected. <b>A change takes effect only after a reboot</b> — the running board never changes while driving.',
+                relay_board_help: 'Which relay board drives the relays: the PCA9557 board (address 0x1F), the XL9535-K8V5 board (0x20–0x27) or the Relay_v2 board with a TCA9554 chip (0x20–0x27, as built 0x27). <b>Auto</b> detects it once at boot. The XL9535 and the TCA9554 use the same addresses, so the firmware tells them apart with a short read-only check that writes nothing to the board. If both boards, no board or several devices in 0x20–0x27 answer, or the check cannot tell the chip type, no relay is switched on and the error is shown here. A manual choice is the fallback: choose PCA9557 to use that board when both are connected, or XL9535 / TCA9554 when Auto cannot tell the type (if the check clearly finds the other chip, the board is not used). <b>A change takes effect only after a reboot</b> — the running board never changes while driving.',
                 relay_board_auto: 'Auto',
                 lbl_relay_board_active: 'Active board',
                 relay_board_none: 'none',
@@ -1934,9 +1935,10 @@
                 relay_board_note: 'A change takes effect after reboot.',
                 relay_board_err_both_found: 'Both relay boards found — choose one',
                 relay_board_err_none_found: 'No relay board found',
-                relay_board_err_multiple_xl9535: 'Several XL9535 addresses answer — check the A0–A2 pads',
+                relay_board_err_multiple_xl9535: 'Several devices answer in 0x20–0x27 — check the address straps / pads',
                 relay_board_err_cfg_mismatch: 'The selected board does not match the bus',
                 relay_board_err_init_failed: 'Relay board initialization failed (retrying)',
+                relay_board_err_kind_unknown: 'Board type in 0x20–0x27 could not be determined — choose XL9535 or TCA9554',
 
                 // Steering park correction card
                 card_steer_park: '🎯 Steering park correction',
@@ -2530,7 +2532,7 @@
 
                 // Relay board card (System)
                 card_relay_board: '🔌 Плата реле',
-                relay_board_help: 'Яка плата реле керує реле: плата PCA9557 (адреса 0x1F) чи плата XL9535-K8V5 (0x20–0x27). <b>Авто</b> визначає її один раз під час запуску; якщо відповідають обидві плати, жодна або кілька адрес XL9535, жодне реле не вмикається, а помилка показується тут. Оберіть PCA9557 або XL9535, щоб вибрати одну, коли підключені обидві. <b>Зміна діє лише після перезавантаження</b> — під час руху плата не змінюється.',
+                relay_board_help: 'Яка плата реле керує реле: плата PCA9557 (адреса 0x1F), плата XL9535-K8V5 (0x20–0x27) чи плата Relay_v2 з мікросхемою TCA9554 (0x20–0x27, зібрана на 0x27). <b>Авто</b> визначає її один раз під час запуску. XL9535 і TCA9554 мають однакові адреси, тому прошивка розрізняє їх короткою перевіркою лише на читання, яка нічого не записує в плату. Якщо відповідають обидві плати, жодна або кілька пристроїв у 0x20–0x27, або перевірка не може визначити тип мікросхеми, жодне реле не вмикається, а помилка показується тут. Ручний вибір — запасний варіант: оберіть PCA9557, щоб використати її, коли підключені обидві плати, або XL9535 / TCA9554, коли Авто не може визначити тип (якщо перевірка явно знаходить іншу мікросхему, плата не використовується). <b>Зміна діє лише після перезавантаження</b> — під час руху плата не змінюється.',
                 relay_board_auto: 'Авто',
                 lbl_relay_board_active: 'Активна плата',
                 relay_board_none: 'немає',
@@ -2538,9 +2540,10 @@
                 relay_board_note: 'Зміна діє після перезавантаження.',
                 relay_board_err_both_found: 'Знайдено обидві плати реле — оберіть одну',
                 relay_board_err_none_found: 'Плату реле не знайдено',
-                relay_board_err_multiple_xl9535: 'Відповідають кілька адрес XL9535 — перевірте перемички A0–A2',
+                relay_board_err_multiple_xl9535: 'Відповідають кілька пристроїв у 0x20–0x27 — перевірте адресні перемички',
                 relay_board_err_cfg_mismatch: 'Вибрана плата не відповідає шині',
                 relay_board_err_init_failed: 'Не вдалося ініціалізувати плату реле (повторна спроба)',
+                relay_board_err_kind_unknown: 'Не вдалося визначити тип плати у 0x20–0x27 — оберіть XL9535 або TCA9554',
 
                 // Brake tuning card
                 card_brake: '🛑 Гальмо',
@@ -5784,7 +5787,7 @@
         // Relay board card (System) + the Relay Test subtitle. Telemetry is the source of truth:
         // relay_board_cfg = stored setting, relay_board / _addr = board in use since boot.
         function relayBoardLine(data) {
-            if (data.relay_board === 'pca9557' || data.relay_board === 'xl9535') {
+            if (data.relay_board === 'pca9557' || data.relay_board === 'xl9535' || data.relay_board === 'tca9554') {
                 const addr = (typeof data.relay_board_addr === 'number')
                     ? ' @0x' + data.relay_board_addr.toString(16).toUpperCase().padStart(2, '0') : '';
                 // The setting in brackets is the boot one — only known while no reboot is pending.
@@ -5804,7 +5807,7 @@
             }
             const sub = document.getElementById('relay-test-board');
             if (sub) sub.textContent = t('relay_test_board', line);
-            ['auto', 'pca9557', 'xl9535'].forEach(v => {
+            ['auto', 'pca9557', 'xl9535', 'tca9554'].forEach(v => {
                 const b = document.getElementById('relay-board-' + v);
                 if (b) {
                     b.classList.toggle('active', data.relay_board_cfg === v);

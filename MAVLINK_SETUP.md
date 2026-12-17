@@ -1006,7 +1006,7 @@ headlight are never re-applied every loop.
 |---|---|---|
 | 0 | capability bitmask (bits as in the table; bits 7–15 = 0). Quad bike `0x1F` (bit5 never); buggy `0x3F`, or `0x1F` when the X6 parking-brake driver did not initialise at boot. Bit6 (headlight washer) is set only while the washer fitted switch is on (default off): quad `0x5F`, buggy `0x7F` (`0x5F` without X6). Bits 0–5 are fixed at boot; bit6 follows the switch at runtime and the query always answers the current mask | 1 (protocol version) |
 | 1 | firmware version `major*10000 + minor*100 + patch` (1.5.30 → 10530) | 0 |
-| 2 | hardware version: bits 0–7 board revision (0 = `Control_v0`), bits 8–15 vehicle type (1 quad, 2 buggy), bits 16–23 relay board **detected at boot** (0 none, 1 PCA9557, 2 XL9535) | 0 |
+| 2 | hardware version: bits 0–7 board revision (0 = `Control_v0`), bits 8–15 vehicle type (1 quad, 2 buggy), bits 16–23 relay board **detected at boot** (0 none, 1 PCA9557, 2 XL9535, 3 TCA9554 / Relay_v2 — since firmware 1.6.9; the codes are `RelayBoardKind` values and are never renumbered) | 0 |
 
 ### Broadcasts (`NAMED_VALUE_INT` 252, from 1/25)
 

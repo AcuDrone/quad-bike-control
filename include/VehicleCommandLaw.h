@@ -213,7 +213,8 @@ constexpr int32_t firmwareVersionCode(const char* s) {
   return part[0] * 10000 + part[1] * 100 + part[2];
 }
 
-// Hardware version: bits 0-7 board revision, 8-15 vehicle type, 16-23 detected relay board.
+// Hardware version: bits 0-7 board revision, 8-15 vehicle type, 16-23 detected relay board
+// ((uint8_t)RelayBoardKind: 0 none, 1 PCA9557, 2 XL9535, 3 TCA9554 / Relay_v2 since 1.6.9).
 inline int32_t hardwareVersionCode(uint8_t boardRevision, uint8_t vehicleType, uint8_t relayBoard) {
   return (int32_t)((uint32_t)boardRevision | ((uint32_t)vehicleType << 8) | ((uint32_t)relayBoard << 16));
 }

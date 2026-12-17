@@ -1,28 +1,34 @@
 #ifndef IRELAY_PORT_H
 #define IRELAY_PORT_H
 
-#include <Arduino.h>
+// Only fixed-width integers are needed here; no Arduino.h, so the native suite
+// test/test_relay_board can run initPort() against simulated chips (wrong-kind safety).
+#include <stdint.h>
 
 /**
  * @brief Abstraction of the relay board's 8-bit output port (same pattern as IMotorDriver).
  *
  * RelayController drives the relays only through this interface, so its logic (shadow
- * byte, ignition, starter escalation, web relay test, recovery) is chip-agnostic. Two
- * implementations exist: PCA9557Expander (custom PCA9557 relay board @0x1F) and
- * XL9535Expander (XL9535-K8V5, port P0 only, @0x20..0x27). RelayController owns the
- * instances (no heap allocation) and points an IRelayPort* at the detected one.
+ * byte, ignition, starter escalation, web relay test, recovery) is chip-agnostic. Three
+ * implementations exist: PCA9557Expander (custom PCA9557 relay board @0x1F),
+ * XL9535Expander (XL9535-K8V5, port P0 only, @0x20..0x27) and TCA9554Expander (the
+ * Relay_v2 board, a PCA9557Expander subclass, @0x20..0x27). RelayController owns the
+ * instances (no heap allocation) and points an IRelayPort* at the detected one. The
+ * XL9535-vs-TCA9554 kind probe is NOT part of this interface (raw transactions in
+ * RelayController, RelayBoardLaw.h relayKindProbeRun()).
  *
  * Register primitives (writeOutputs / writePolarity / writeConfig / readOutputRegister /
  * readPins / isPresent) each perform at most one I2C transaction, report the result and
  * never retry, sleep or spin — retry and fault policy belong to RelayController.
  *
- * Initialization is implemented ONCE here, so the order is the same for both chips:
+ * Initialization is implemented ONCE here, so the order is the same for every chip:
  *   1. Output   = seed  (latch the wanted state while the pins are still inputs)
  *   2. Polarity = 0x00  (truthful pin read-back; the PCA9557 powers up with 0xF0)
  *   3. Config   = 0x00  (outputs enabled — they come up at the already-latched value)
  *   4. readPins() must return the seed.
- * ⚠ NEVER write Config before Output: the XL9535 output latch powers up 0xFF, so a
- *   config-first sequence would momentarily energize all eight relays — starter included.
+ * ⚠ NEVER write Config before Output: the XL9535 and the TCA9554 output latches power up
+ *   0xFF, so a config-first sequence would momentarily energize all eight relays —
+ *   starter included.
  * initAllOff() is that sequence with seed 0x00 (boot). The fault recovery uses
  * initPort(shadow) so a transient bus error does not blip an energized relay; the caller
  * guarantees the seed never contains a starter bit.
@@ -60,10 +66,12 @@ public:
      * @brief Wire error of the last transaction (0 = ok; endTransmission() codes 2 = address NACK,
      * 3 = data NACK, 4 = other, 5 = timeout; 6 = read returned no data — requestFrom() does not
      * expose its error). For the event journal and the I2C2 bus recovery decision.
+     * ⚠ On this core (Arduino-ESP32 3.x) a NACKed command byte (pointer NACK) and a NACKed
+     * address BOTH return 4, so the code cannot tell them apart (bench 2026-12-17).
      */
     virtual uint8_t lastError() const { return 0; }
 
-    /** @brief Chip name for logs ("PCA9557" / "XL9535") */
+    /** @brief Chip name for logs ("PCA9557" / "XL9535" / "TCA9554") */
     virtual const char* name() const = 0;
 
     /** @brief Lowest 7-bit address this chip family can be strapped to (failure scan range) */
