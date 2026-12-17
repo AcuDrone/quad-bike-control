@@ -130,10 +130,12 @@
 //                              opto-input U10 0x1A, CD4051 mux U2 0x1C
 //                              + ONE external relay board on header X15:
 //                                the PCA9557 relay board 0x1F, or
-//                                the XL9535-K8V5 relay board 0x20..0x27 (default 0x20)
+//                                the XL9535-K8V5 relay board 0x20..0x27 (default 0x20), or
+//                                the Relay_v2 TCA9554 relay board 0x20..0x27 (as built 0x27)
 //
 // Expected boot scan: I2C2 = 0x1A 0x1C + 0x1F (PCA9557 relay board) or one of
-// 0x20..0x27 (XL9535 relay board). The relay board is selected once at boot
+// 0x20..0x27 (XL9535-K8V5 or Relay_v2 TCA9554 relay board — told apart by the read-only
+// kind probe). The relay board is selected once at boot
 // (RelayController::begin(), setting NVS "relay"/"board"). No expander driver restarts
 // Wire1; after setup() only the main-owned I2cBusRecovery routine does (SCL unlock +
 // Wire1.end()/begin() on bus evidence, 1.5.26). Each expander keeps its own fail-safe
@@ -167,6 +169,11 @@
 // 3.3 V side, the 5V relay terminal fed separately (≈0.6 A), shared GND.
 #define XL9535_ADDR_MIN            0x20  // XL9535 relay board, pads A2A1A0 = 000 (default)
 #define XL9535_ADDR_MAX            0x27  // XL9535 relay board, pads A2A1A0 = 111
+// Relay_v2 relay board (TI TCA9554, PCA9557 register layout): straps A2A1A0 → 0x20..0x27,
+// as built 111 = 0x27. Same block as the XL9535; RelayController's kind probe (pointer 0x06:
+// XL9535 ACKs, TCA9554 NACKs) tells them apart before any register write.
+#define TCA9554_ADDR_MIN           0x20  // Relay_v2 TCA9554, straps A2A1A0 = 000
+#define TCA9554_ADDR_MAX           0x27  // Relay_v2 TCA9554, straps A2A1A0 = 111 (as built)
 #define PCA9557_ADDR_MUX_RESERVED  0x1C  // On-board CD4051 mux control U2 (I2C2) — NEVER addressed
 
 // Opto-isolated input bit indices on PCA9557 U10.
@@ -223,18 +230,22 @@ static_assert(GEAR_CODE_LOW != 0b000 && GEAR_CODE_HIGH != 0b000 && GEAR_CODE_NEU
 //       Relay_5=IO3  Relay_6=IO2  Relay_7=IO0  Relay_8=IO1
 //   XL9535-K8V5 relay board (0x20..0x27) — identity, Relay_N = P0.(N-1), active-high
 //     (bench-confirmed 2026-11-07 on an XL9535-K8V5 @0x20, tasks.md 1.4).
+//   Relay_v2 TCA9554 relay board (0x20..0x27) — active-high, bench-verified 2026-12-17;
+//     ⚠ relays 5..8 differ from the PCA9557 table:
+//       Relay_1=IO4  Relay_2=IO5  Relay_3=IO6  Relay_4=IO7
+//       Relay_5=IO0  Relay_6=IO1  Relay_7=IO2  Relay_8=IO3
 // Compile-time checks (RelayController.cpp): the sets are disjoint and cover all eight
-// relays, both tables are permutations, and the mapped masks are disjoint and OR to 0xFF
-// on BOTH boards; begin() repeats the mask check at runtime.
+// relays, all three tables are permutations, and the mapped masks are disjoint and OR to
+// 0xFF on EVERY board; begin() repeats the mask check at runtime.
 //
 // AZTEC BUGGY assignment (this branch). The quad bike's assignment — ignition on the
 // paralleled pair Relay_1+Relay_2, starter Relay_3, light Relay_4, front-wheel lock on
 // Relay_5+Relay_6, headlight washer Relay_8, spare Relay_7 — lives on master; the aztec
 // harness is wired differently. Every function is a SET (not a single relay), so the aztec
 // lock — three relays switched together — needs no driver change.
-// Resulting masks — PCA9557 / XL9535: ignition 0x10 / 0x01, starter 0x20 / 0x02,
-// front light 0x40 / 0x04, lock 0x8C / 0x38, headlight washer 0x02 / 0x80,
-// reserved 0x01 / 0x40.
+// Resulting masks — PCA9557 / XL9535 / TCA9554 (Relay_v2): ignition 0x10 / 0x01 / 0x10,
+// starter 0x20 / 0x02 / 0x20, front light 0x40 / 0x04 / 0x40, lock 0x8C / 0x38 / 0x83,
+// headlight washer 0x02 / 0x80 / 0x08, reserved 0x01 / 0x40 / 0x04.
 #define RELAY_SET_IGNITION     RELAY_N(1)  // Relay_1 (PCA9557 IO4, X4 / XL9535 P0.0) — ignition/ECU line (single relay)
 #define RELAY_SET_STARTER      RELAY_N(2)  // Relay_2 (PCA9557 IO5, X5 / XL9535 P0.1) — starter solenoid
 #define RELAY_SET_FRONT_LIGHT  RELAY_N(3)  // Relay_3 (PCA9557 IO6, X6 / XL9535 P0.2) — front light
@@ -242,7 +253,8 @@ static_assert(GEAR_CODE_LOW != 0b000 && GEAR_CODE_HIGH != 0b000 && GEAR_CODE_NEU
 // and are switched TOGETHER as one function — the existing wheel-lock function (web
 // `set_wheel_lock`, GCS lock command MAV_CMD_USER_2, EFI bit0; MAVLink servo channel 7
 // until 1.5.33, no RC channel since 1.5.34).
-//   ⚠ On the PCA9557 board these are IO7 / IO3 / IO2 (X7 / X8 / X9) — NOT IO3..IO5.
+//   ⚠ On the PCA9557 board these are IO7 / IO3 / IO2 (X7 / X8 / X9) — NOT IO3..IO5; on the
+//     Relay_v2 TCA9554 board IO7 / IO0 / IO1 (0x83).
 #define RELAY_SET_WHEEL_LOCK   (RELAY_N(4) | RELAY_N(5) | RELAY_N(6))  // PCA9557 IO7|IO3|IO2 = 0x8C, X7/X8/X9 / XL9535 P0.3..P0.5 = 0x38
 #define RELAY_SET_WASHER       RELAY_N(8)  // Relay_8 (PCA9557 IO1, X11 / XL9535 P0.7) — headlight washer pump, timed pulse (both vehicles)
 // Relay_7 is spare: outside the web relay test (below) a reserved relay is never set by
@@ -279,7 +291,8 @@ static_assert(GEAR_CODE_LOW != 0b000 && GEAR_CODE_HIGH != 0b000 && GEAR_CODE_NEU
 #define RELAY_RECOVER_MS           1000  // ms between relay-port re-inits (initPort + shadow write) while faulted
 
 // Relay board selection (persisted; read once in RelayController::begin(), applied at boot).
-// uint8: 0 = auto (default, also for an absent or out-of-range value), 1 = pca9557, 2 = xl9535.
+// uint8: 0 = auto (default, also for an absent or out-of-range value), 1 = pca9557, 2 = xl9535,
+// 3 = tca9554 (Relay_v2, since 1.6.9; older firmware reads 3 as out of range → auto, not rewritten).
 #define RELAY_BOARD_NVS_NS         "relay"
 #define RELAY_BOARD_NVS_KEY        "board"
 
@@ -1372,7 +1385,7 @@ enum class InputSource {
 // Firmware version string (semantic versioning: MAJOR.MINOR.PATCH)
 // Update this constant when releasing new firmware versions, and add a matching
 // entry to include/Changelog.h — the web UI shows both.
-#define FIRMWARE_VERSION "1.6.8"
+#define FIRMWARE_VERSION "1.6.9"
 
 // Hardware this build targets. One value per hardware branch ("Control_v0" on
 // master, "DevKitC-1" on old-board). Reported next to the version in telemetry

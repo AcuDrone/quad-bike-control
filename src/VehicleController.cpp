@@ -3223,7 +3223,7 @@ void VehicleController::processRelayTestCommand(int32_t relayNumber, bool on, We
 void VehicleController::processRelayBoardCommand(const String& value, WebPortal& webPortal) {
     RelayBoardSetting setting = RelayBoardSetting::AUTO;
     if (!relayBoardSettingParse(value.c_str(), setting)) {
-        webPortal.sendResponse(false, "Relay board must be auto, pca9557 or xl9535");
+        webPortal.sendResponse(false, "Relay board must be auto, pca9557, xl9535 or tca9554");
         return;
     }
     // Persist first (RelayController owns the "relay" namespace); nothing else changes now.

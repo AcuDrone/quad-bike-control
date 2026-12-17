@@ -7,6 +7,7 @@
 #include "IRelayPort.h"
 #include "PCA9557Expander.h"
 #include "XL9535Expander.h"
+#include "TCA9554Expander.h"
 #include "RelayBoardLaw.h"
 #include "CrankLaw.h"
 #include "WasherLaw.h"
@@ -23,20 +24,30 @@
  * (`Wire1`), bench-verified. X14 → I2C1 (`Wire`) works too and is the contingency if
  * that header is ever damaged.
  *
- * TWO RELAY BOARDS, one image. Exactly one of them is used, selected ONCE in begin()
+ * THREE RELAY BOARDS, one image. Exactly one of them is used, selected ONCE in begin()
  * (before any relay write) and latched until reboot:
  *   - the custom PCA9557 relay board @0x1F (PCA9557_ADDR_RELAYS; Relay.PrjPcb routing,
  *     NOT 1:1: Relay_1=IO4 … Relay_8=IO1);
  *   - the XL9535-K8V5 relay board @0x20..0x27 (XL9535 = PCA9535-compatible, port P0
- *     only, identity routing Relay_N = P0.(N-1), bench-confirmed 2026-11-07).
+ *     only, identity routing Relay_N = P0.(N-1), bench-confirmed 2026-11-07);
+ *   - the Relay_v2 board, a TI TCA9554 @0x20..0x27 (as built 0x27; PCA9557 registers,
+ *     own routing Relay_1=IO4 … Relay_4=IO7, Relay_5=IO0 … Relay_8=IO3, bench 2026-12-17).
  * The persisted setting (NVS RELAY_BOARD_NVS_NS / RELAY_BOARD_NVS_KEY: auto | pca9557 |
- * xl9535, default auto) and nine zero-length probes (0x1F, 0x20..0x27) go through the
- * pure relayBoardDecide() (RelayBoardLaw.h). Any ambiguity — both boards, none, two
- * XL9535 addresses, a manual setting contradicting the bus — is a relay fault: nothing
- * is written to any device, every setter is a logging no-op, the reason is published
- * (telemetry `relay_board_error`) and the 0x18..0x27 scan is logged. Never a guess; a
- * detection fault is not retried before reboot. A changed setting applies after reboot.
- * The chip is driven only through IRelayPort; both driver instances are members (no heap).
+ * xl9535 | tca9554, default auto) and nine zero-length probes (0x1F, 0x20..0x27) — plus,
+ * when exactly one address in 0x20..0x27 answers and the setting needs it
+ * (relayKindProbeNeeded()), the read-only kind probe at that address, run twice (address,
+ * pointer 0x03, pointer 0x06, address; no data byte) — go through the pure
+ * relayBoardDecide() (RelayBoardLaw.h). Any ambiguity — both boards, none, two devices
+ * in 0x20..0x27, a manual setting contradicting the bus or a positive probe verdict, an
+ * inconclusive probe under auto (kind_unknown) — is a relay fault: nothing is written to
+ * any device, every setter is a logging no-op, the reason (and the probe verdict) is
+ * published / logged (telemetry `relay_board_error`) and the 0x18..0x27 scan is logged.
+ * Never a guess; a detection fault is not retried before reboot. A manual xl9535 /
+ * tca9554 setting with an inconclusive probe is used as set, with a log + journal warning
+ * (RELAY W board_probe). A changed setting applies after reboot.
+ * The probe and the decision run ONLY in begin(): the fault recovery re-initializes the
+ * LATCHED port and never re-probes or changes the kind.
+ * The chip is driven only through IRelayPort; every driver instance is a member (no heap).
  *
  * Functions are RELAY-NUMBER sets in Constants.h (RELAY_SET_*, bit0 = Relay_1); begin()
  * maps them through the detected board's table into whole-port masks. Per vehicle:
@@ -123,7 +134,8 @@ public:
     /**
      * @brief Select the relay board, build the masks and drive every relay OFF.
      *
-     * Reads the setting (NVS `relay`/`board`), probes 0x1F and 0x20..0x27 and decides
+     * Reads the setting (NVS `relay`/`board`), probes 0x1F and 0x20..0x27, runs the
+     * read-only XL9535/TCA9554 kind probe when relayKindProbeNeeded(), and decides
      * through relayBoardDecide(); the result is latched until reboot. On a detection
      * fault nothing is written, the reason and the 0x18..0x27 scan are logged and the
      * fault is not retried. On success the function masks are built from the board's
@@ -232,7 +244,8 @@ public:
 
     /**
      * @brief Port mask of relay `relayNumber` (1..8) on the ACTIVE board (RelayBoardLaw.h
-     * table: PCA9557 Relay.PrjPcb routing or XL9535 identity); 0 for any other number
+     * table: PCA9557 Relay.PrjPcb routing, XL9535 identity or the TCA9554 Relay_v2
+     * routing); 0 for any other number
      * and while no board was detected.
      */
     uint8_t relayIoMask(uint8_t relayNumber) const {
@@ -391,11 +404,13 @@ public:
     void allOff();
 
 private:
-    // Both drivers are members (no heap); port_ points at the detected one. The XL9535
-    // can sit at any of 0x20..0x27, so there is one instance per address (each is bound
-    // to its address at construction and also serves as that address's detection probe).
+    // Every driver is a member (no heap); port_ points at the detected one. The XL9535 and
+    // the TCA9554 can sit at any of 0x20..0x27, so there is one instance of each per address
+    // (each is bound to its address at construction; xl_[] also serves as that address's
+    // detection probe).
     PCA9557Expander pca_;
     XL9535Expander xl_[8];
+    TCA9554Expander tca_[8];
     IRelayPort* port_;               // nullptr until a board is detected
     const uint8_t (*table_)[8];      // active Relay_N -> port bit table; nullptr while none
 
@@ -488,8 +503,15 @@ private:
     /** @brief Read the stored setting from NVS (absent / out-of-range → AUTO, logged, not rewritten) */
     static RelayBoardSetting loadBoardSetting();
 
-    /** @brief Log the detection fault and the 0x18..0x27 scan of this bus */
-    void logDetectionFault(uint16_t ackMask);
+    /** @brief Log the detection fault (with the kind-probe verdict) and the 0x18..0x27 scan */
+    void logDetectionFault(uint16_t ackMask, const RelayKindProbeResult& probe);
+
+    /**
+     * @brief Read-only XL9535 / TCA9554 kind probe at `address` (design D3): run twice,
+     * address-only / pointer 0x03 / pointer 0x06 / address-only, NO data byte. Raw `Wire`
+     * transactions on the bus bound at construction, not through IRelayPort.
+     */
+    RelayKindProbeResult runKindProbe(uint8_t address);
 
     /** @brief Starter escalation: all-off shadow + write, ignition latched OFF, crank inhibit */
     void escalateStarter();

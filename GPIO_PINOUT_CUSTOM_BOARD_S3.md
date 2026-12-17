@@ -182,7 +182,10 @@ BAV199 clamp + 100n, into the CD4051 mux.
 > answering on **I2C2 (GPIO47/48)**, and nothing on-board answering on I2C1. Trust the copper.
 >
 > The expected boot scan of I2C2 is **0x1A, 0x1C, 0x1F** — the two on-board expanders plus the
-> relay board on X15 (I2C1 is not scanned: nothing is fitted on X14). *History:* firmware 1.2.0 had
+> relay board on X15 (I2C1 is not scanned: nothing is fitted on X14). With the XL9535-K8V5 board
+> (§6a) the relay board answers at one of `0x20`..`0x27` instead (default `0x20`); with the Relay_v2
+> TCA9554 board (§6b) at one of `0x20`..`0x27` too (as built **`0x27`**: `0x1A 0x1C 0x27`). The boot
+> scan hint names all three boards. *History:* firmware 1.2.0 had
 > two AS5600 steering sensors (0x36 on X14 and on X15); since 1.3.0 the steering angle comes from a
 > Bosch LWS sensor on CAN and both are removed. `RelayController` is constructed with `Wire1` in `src/main.cpp`, and the relay
 > board keeps its as-shipped **0x1F** strap (it collides with neither 0x1A nor 0x1C).
@@ -441,6 +444,8 @@ expander (PCA9535/TCA9535-compatible). Only **port P0** is used; P1 is never wri
 drives either board: the board is selected **once at boot** (NVS `relay`/`board`: auto | pca9557 |
 xl9535, default auto — web *System → Relay board*), and any ambiguity (both boards, none, two XL9535
 addresses, a manual choice that contradicts the bus) is a relay fault with every relay off.
+Since firmware 1.6.9 the XL9535 shares `0x20`..`0x27` with the Relay_v2 TCA9554 board (§6b); under
+`auto` it is used only when the read-only kind probe answers "XL9535".
 
 | Item | Value |
 |------|-------|
@@ -471,6 +476,78 @@ isolation.
 > disconnected): Output P0 = `0x01`, then Config P0 = `0xFE` → Relay_1 must click; walk
 > `0x02`..`0x80`. A different result changes only `RELAY_TABLE_XL9535` in `include/RelayBoardLaw.h` (and, if
 > active-low, the XL9535 driver).
+
+### 6b. Relay_v2 (TCA9554)
+
+The owner's own 8-relay board **Relay_v2**, built for the new Control_v1 control board; it also
+works on Control_v0. Its expander is a TI **TCA9554**, which has the PCA9557 register layout, so the
+firmware drives it with a thin subclass of the PCA9557 driver (`include/TCA9554Expander.h`).
+Supported since firmware **1.6.9** (setting `tca9554`, web *System → Relay board* "TCA9554
+(Relay_v2)", telemetry `relay_board` = `"tca9554"`, MAVLink hardware-version bits 16–23 = **3**).
+
+| Item | Value |
+|------|-------|
+| Bus | X15 / I2C2 (`Wire1`), 100 kHz — one relay board at a time |
+| 7-bit address | `0x20`..`0x27` by A2A1A0 straps; **as built `0x27`** (A2A1A0 = 111, 0 Ω straps). Same block as the XL9535-K8V5 |
+| Registers | input `0x00`, output `0x01`, polarity `0x02`, config `0x03` (1 = input) — identical to the PCA9557. Every command byte from `0x04` up is NACKed. Multi-byte reads repeat the same register (no auto-increment) |
+| Power-on (bench read-back) | output `0xFF`, polarity `0x00`, config `0xFF`, inputs `0x00` (10K gate pull-downs) → **every relay off at power-up**. Because the latch is `0xFF`, the output-before-config init order is mandatory, exactly as for the XL9535 |
+| Outputs | **active-high, all push-pull** (IO → 100 Ω → AO3400 gate). Nothing relies on push-pull vs. the PCA9557's open-drain IO0 |
+| Reset / INT | no RESET pin; the INT output is not used. Brown-out → back to all inputs → caught by pin read-back, re-initialized every 1 s (no re-probe) |
+| Expected boot scan | I2C2 = `0x1A 0x1C 0x27` |
+
+> ⚠ **Control_v1's X15 connector has the opposite pin order to Control_v0** (a Control_v0 PCB bug,
+> fixed on v1). Relay cables made for Control_v0 must **not** be reused on Control_v1 — make or
+> re-pin the cable for the board it goes to.
+
+**Routing — bench-verified 2026-12-17** (a diagnostic firmware walked Relay_1..8 one at a time, two
+passes; every write read back correctly on reg 1 and reg 0, zero I2C errors). ⚠ **Relays 5..8 differ
+from the PCA9557 `Relay.PrjPcb` table** — never reuse `RELAY_TABLE_PCA9557` for this board; the
+firmware table is `RELAY_TABLE_TCA9554` in `include/RelayBoardLaw.h`.
+
+| Relay | TCA9554 IO | Port bit | Function (aztec buggy) | Mask |
+|-------|-----------|----------|------------------------|------|
+| Relay_1 | IO4 | `0x10` | Ignition / ECU line (single relay) | ignition `0x10` |
+| Relay_2 | IO5 | `0x20` | Starter solenoid | starter `0x20` |
+| Relay_3 | IO6 | `0x40` | Front light | light `0x40` |
+| Relay_4 | IO7 | `0x80` | Lock — switched together with Relay_5 + Relay_6 | lock `0x83` |
+| Relay_5 | **IO0** | `0x01` | Lock | |
+| Relay_6 | **IO1** | `0x02` | Lock | |
+| Relay_7 | **IO2** | `0x04` | Spare — reserved, off except in the web relay test (project rule, although this output is push-pull) | reserved `0x04` |
+| Relay_8 | **IO3** | `0x08` | Headlight washer pump — timed pulse | washer `0x08` |
+
+The buggy masks are pinned by `static_assert`s in `src/RelayController.cpp` (the quad bike's
+assignment and masks are documented on `master`).
+
+**Detection — the kind probe.** The XL9535 and the TCA9554 share `0x20`..`0x27`, so when exactly one
+address there answers (and the setting is `auto`, `xl9535` or `tca9554`, and not `auto` with `0x1F`
+also answering), `RelayController::begin()` runs a **read-only** probe at that address **before any
+register write to any device**:
+
+1. address-only probe (zero-length write) → must ACK;
+2. pointer-only write of `0x03` (address + one command byte + STOP, **no data byte**) → must ACK;
+3. pointer-only write of `0x06` → ACK = XL9535 (its P0 config register), NACK = TCA9554;
+4. address-only probe → must ACK.
+
+The sequence runs **twice** and both runs must agree; anything else is *inconclusive* (on this core a
+pointer NACK and an address NACK both return Wire error 4, so only the address ACKs around step 3
+prove the device was there). Decision: `auto` → the probed kind, or `kind_unknown` (no board, relays
+off) when inconclusive; a manual `xl9535` / `tca9554` setting that the probe positively contradicts →
+`cfg_mismatch`; a manual setting with an inconclusive probe → used as set, with a log + journal
+warning (`RELAY W board_probe`). The log line `[RELAY] Kind probe @0x27: tca9554 (runs: steps 0xB /
+0xB …)` shows each run's step ACKs (bit0 addr, bit1 ptr `0x03`, bit2 ptr `0x06`, bit3 addr). The
+probe runs only at boot; the fault recovery never re-probes.
+
+**Bench evidence (Relay_v2 on I2C2, 2026-12-17):** pointers `0x00`..`0x03` ACK, every pointer from
+`0x04` up (`0x04`..`0x0F`, `0x80`, `0xFF`) NACKs, consistently in two register states; 2000 reads at
+100 kHz and 2000 at 400 kHz with zero errors on `0x1A`, `0x1C` and `0x27`. ⚠ The XL9535 side of the
+probe (pointer `0x06` ACKs) is **not yet measured** on a physical XL9535 — it rests on the register
+map and on the firmware already writing register `0x06` successfully on a bench XL9535; bench task
+9.1 measures it before `auto` is relied on with an XL9535.
+
+A wrong-kind decision cannot energize a relay: the XL9535 driver on a TCA9554 stops at its polarity
+write (`0x04` NACKs) and never reaches the config register; the TCA9554 driver on an XL9535 never
+writes the XL9535's P0 config `0x06`, so P0 stays all-inputs. Both surface as `init_failed` or a
+relay write-verification fault (native suite `test_relay_board`).
 
 ---
 

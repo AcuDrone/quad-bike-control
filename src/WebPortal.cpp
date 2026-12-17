@@ -765,6 +765,9 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     // Relay board selection since 1.5.24: relay_board / _addr / _cfg / _reboot / _error, 5 scalar
     // slots (keys by pointer, token values static strings by pointer, nothing copied; ≈ 80 B of
     // memory, ≤ 130 B of JSON) — aztec worst case ≈ 8.63 KB, ≈ 0.57 KB under 9216 (size unchanged).
+    // 1.6.9 (Relay_v2 TCA9554): no new field — only new static token values ("tca9554",
+    // "kind_unknown"), stored by pointer, so the document memory is unchanged and the JSON grows
+    // by at most a few bytes ("kind_unknown" is shorter than "multiple_xl9535").
     // Link recovery counters + journal size since 1.5.26: vesc_resync / can_reinit / i2c_unlock /
     // journal_bytes, 4 integer slots (keys by pointer, nothing copied; ≈ 64 B of memory, ≤ 80 B of
     // JSON) — aztec worst case ≈ 8.7 KB, ≈ 0.5 KB under 9216 (size unchanged).

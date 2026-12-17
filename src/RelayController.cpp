@@ -17,9 +17,9 @@ struct JTok {
 };
 }  // namespace
 
-// Relay-number sets (Constants.h) and both Relay_N -> bit tables (RelayBoardLaw.h) are
+// Relay-number sets (Constants.h) and the three Relay_N -> bit tables (RelayBoardLaw.h) are
 // checked at compile time: the sets are disjoint, non-empty and cover all eight relays;
-// each table is a permutation of the eight port bits; and the masks mapped through EITHER
+// each table is a permutation of the eight port bits; and the masks mapped through EVERY
 // table are disjoint and OR to 0xFF. begin() repeats the mask check at runtime for the
 // detected board. The wheel-lock set exists only where the lock is fitted.
 #if RELAY_WHEEL_LOCK_FITTED
@@ -37,7 +37,8 @@ static_assert(WASHER_LAW_PULSE_MS_MIN == WASHER_PULSE_MS_MIN &&
               WASHER_LAW_PULSE_MS_MAX == WASHER_PULSE_MS_MAX &&
               WASHER_LAW_PULSE_MS_DEFAULT == WASHER_PULSE_MS_DEFAULT,
               "WasherLaw.h literals disagree with Constants.h");
-static_assert(relayTableIsPermutation(RELAY_TABLE_PCA9557) && relayTableIsPermutation(RELAY_TABLE_XL9535),
+static_assert(relayTableIsPermutation(RELAY_TABLE_PCA9557) && relayTableIsPermutation(RELAY_TABLE_XL9535) &&
+              relayTableIsPermutation(RELAY_TABLE_TCA9554),
               "relay board tables must map relays 1..8 onto all eight port bits");
 static_assert(relayMasksValid(relayBuildMasks(RELAY_TABLE_PCA9557, RELAY_SET_IGNITION, RELAY_SET_STARTER,
                                               RELAY_SET_FRONT_LIGHT, RELAY_SET_WHEEL_LOCK_OR_0_,
@@ -47,9 +48,14 @@ static_assert(relayMasksValid(relayBuildMasks(RELAY_TABLE_XL9535, RELAY_SET_IGNI
                                               RELAY_SET_FRONT_LIGHT, RELAY_SET_WHEEL_LOCK_OR_0_,
                                               RELAY_SET_WASHER, RELAY_SET_RESERVED)),
               "relay masks on the XL9535 board overlap or leave a gap");
+static_assert(relayMasksValid(relayBuildMasks(RELAY_TABLE_TCA9554, RELAY_SET_IGNITION, RELAY_SET_STARTER,
+                                              RELAY_SET_FRONT_LIGHT, RELAY_SET_WHEEL_LOCK_OR_0_,
+                                              RELAY_SET_WASHER, RELAY_SET_RESERVED)),
+              "relay masks on the TCA9554 (Relay_v2) board overlap or leave a gap");
 // Aztec: ignition / starter / light must stay exactly what the bench-verified build used,
 // and the lock (Relay_4+5+6) must land on IO7|IO3|IO2 (X7/X8/X9) — the ⚠ non-1:1 routing —
-// on the PCA9557 board and on P0.3..P0.5 on the XL9535 board.
+// on the PCA9557 board, on P0.3..P0.5 on the XL9535 board and on IO7|IO0|IO1 on the
+// Relay_v2 TCA9554 board.
 static_assert(relayPortMask(RELAY_TABLE_PCA9557, RELAY_SET_IGNITION) == 0x10 &&
               relayPortMask(RELAY_TABLE_PCA9557, RELAY_SET_STARTER) == 0x20 &&
               relayPortMask(RELAY_TABLE_PCA9557, RELAY_SET_FRONT_LIGHT) == 0x40 &&
@@ -64,16 +70,30 @@ static_assert(relayPortMask(RELAY_TABLE_XL9535, RELAY_SET_IGNITION) == 0x01 &&
               relayPortMask(RELAY_TABLE_XL9535, RELAY_SET_WASHER) == 0x80 &&
               relayPortMask(RELAY_TABLE_XL9535, RELAY_SET_RESERVED) == 0x40,
               "aztec XL9535 relay masks changed");
+// ... and the TCA9554 (Relay_v2) masks (change add-tca9554-relay-board-detection D7, task 8.2).
+static_assert(relayPortMask(RELAY_TABLE_TCA9554, RELAY_SET_IGNITION) == 0x10 &&
+              relayPortMask(RELAY_TABLE_TCA9554, RELAY_SET_STARTER) == 0x20 &&
+              relayPortMask(RELAY_TABLE_TCA9554, RELAY_SET_FRONT_LIGHT) == 0x40 &&
+              relayPortMask(RELAY_TABLE_TCA9554, RELAY_SET_WHEEL_LOCK_OR_0_) == 0x83 &&
+              relayPortMask(RELAY_TABLE_TCA9554, RELAY_SET_WASHER) == 0x08 &&
+              relayPortMask(RELAY_TABLE_TCA9554, RELAY_SET_RESERVED) == 0x04,
+              "aztec TCA9554 relay masks changed");
 static_assert(PCA9557_ADDR_RELAYS == RELAY_LAW_PCA9557_ADDR &&
               XL9535_ADDR_MIN == RELAY_LAW_XL9535_ADDR_MIN && XL9535_ADDR_MAX == RELAY_LAW_XL9535_ADDR_MAX &&
               XL9535_ADDR_MIN == XL9535Expander::ADDR_MIN && XL9535_ADDR_MAX == XL9535Expander::ADDR_MAX,
               "relay board addresses disagree between Constants.h, RelayBoardLaw.h and the driver");
 static_assert(XL9535_ADDR_MAX - XL9535_ADDR_MIN + 1 == 8, "one XL9535 instance per address 0x20..0x27");
+static_assert(TCA9554_ADDR_MIN == RELAY_LAW_TCA9554_ADDR_MIN && TCA9554_ADDR_MAX == RELAY_LAW_TCA9554_ADDR_MAX &&
+              TCA9554_ADDR_MIN == TCA9554Expander::ADDR_MIN && TCA9554_ADDR_MAX == TCA9554Expander::ADDR_MAX &&
+              TCA9554_ADDR_MIN == XL9535_ADDR_MIN && TCA9554_ADDR_MAX == XL9535_ADDR_MAX,
+              "TCA9554 addresses disagree between Constants.h, RelayBoardLaw.h and the driver");
 
 RelayController::RelayController(TwoWire& bus)
     : pca_(bus, PCA9557_ADDR_RELAYS),
       xl_{ {bus, 0x20}, {bus, 0x21}, {bus, 0x22}, {bus, 0x23},
            {bus, 0x24}, {bus, 0x25}, {bus, 0x26}, {bus, 0x27} },
+      tca_{ {bus, 0x20}, {bus, 0x21}, {bus, 0x22}, {bus, 0x23},
+            {bus, 0x24}, {bus, 0x25}, {bus, 0x26}, {bus, 0x27} },
       port_(nullptr),
       table_(nullptr),
       boardKind_(RelayBoardKind::NONE),
@@ -159,22 +179,44 @@ bool RelayController::saveBoardSetting(RelayBoardSetting setting) {
     return true;
 }
 
-void RelayController::logDetectionFault(uint16_t ackMask) {
+RelayKindProbeResult RelayController::runKindProbe(uint8_t address) {
+    // Raw transactions on the bus bound at construction. A pointer-only write is the address,
+    // ONE command byte and STOP: it only moves the chip's internal command pointer (every
+    // driver transaction sets it again), so no register can change. Error 4 on this core is
+    // not bus evidence for I2cBusRecovery, so a NACKed pointer triggers no bus restart.
+    TwoWire& bus = pca_.bus();
+    return relayKindProbeRun(
+        [&bus, address]() {
+            bus.beginTransmission(address);
+            return bus.endTransmission() == 0;
+        },
+        [&bus, address](uint8_t reg) {
+            bus.beginTransmission(address);
+            bus.write(reg);
+            return bus.endTransmission() == 0;
+        });
+}
+
+void RelayController::logDetectionFault(uint16_t ackMask, const RelayKindProbeResult& probe) {
     static const char* const reasons[] = {
-        "", "both relay boards answer (0x1F and an XL9535 address) — select one in the web UI",
+        "", "both relay boards answer (0x1F and an address in 0x20..0x27) — select one in the web UI",
         "no relay board answers at 0x1F or 0x20..0x27",
-        "more than one XL9535 address answers — fix the A0..A2 pads",
-        "the selected relay board does not answer (setting does not match the bus)",
-        "initialization failed"
+        "more than one device answers in 0x20..0x27 — fix the address straps/pads",
+        "the selected relay board does not answer, or the kind probe found the other board "
+        "(setting does not match the bus)",
+        "initialization failed",
+        "the kind probe could not tell XL9535 from TCA9554 in 0x20..0x27 — choose xl9535 or "
+        "tca9554 in the web UI"
     };
     const uint8_t idx = (uint8_t)boardError_;
     Debug::printfFeature(DebugFeature::RELAY,
-        "[RELAY] ERROR: relay board detection failed (%s, setting %s, probe mask 0x%03X): %s — "
-        "every relay stays OFF, nothing written; reboot after fixing\n",
+        "[RELAY] ERROR: relay board detection failed (%s, setting %s, probe mask 0x%03X, kind probe %s "
+        "steps 0x%X/0x%X): %s — every relay stays OFF, nothing written; reboot after fixing\n",
         relayBoardErrorToken(boardError_), relayBoardSettingToken(bootSetting_), (unsigned)ackMask,
+        relayKindProbeToken(probe.verdict), (unsigned)probe.steps[0], (unsigned)probe.steps[1],
         idx < sizeof(reasons) / sizeof(reasons[0]) ? reasons[idx] : "?");
 
-    // Report what the PCA9557 block (0x18-0x1F) and the XL9535 block (0x20-0x27) look like
+    // Report what the PCA9557 block (0x18-0x1F) and the XL9535/TCA9554 block (0x20-0x27) look like
     // on THIS bus, so a mis-strapped board or a board on the wrong connector is obvious from
     // one line. 0x1A / 0x1C are the on-board expanders on I2C2 — listed, never taken for a
     // relay board. Bounded (16 zero-length probes) and non-blocking.
@@ -233,14 +275,38 @@ bool RelayController::begin() {
             ack |= relayAckXl9535(xl_[i].address());
         }
     }
-    const RelayBoardDecision d = relayBoardDecide(ack, bootSetting_);
+
+    // 2b. Kind probe (XL9535 vs TCA9554) at the single ACKing 0x20..0x27 address, only when
+    //     the decision needs it — still before any register write to any device.
+    RelayKindProbeResult probe{RelayKindProbe::NOT_RUN, {}};
+    if (relayKindProbeNeeded(ack, bootSetting_)) {
+        const uint8_t probeAddr = relayAckFirst2x(ack);
+        probe = runKindProbe(probeAddr);
+        Debug::printfFeature(DebugFeature::RELAY,
+            "[RELAY] Kind probe @0x%02X: %s (runs: steps 0x%X / 0x%X; bit0 addr, bit1 ptr 0x03, "
+            "bit2 ptr 0x06, bit3 addr)\n",
+            (unsigned)probeAddr, relayKindProbeToken(probe.verdict),
+            (unsigned)probe.steps[0], (unsigned)probe.steps[1]);
+    }
+
+    const RelayBoardDecision d = relayBoardDecide(ack, bootSetting_, probe.verdict);
     if (d.error != RelayBoardError::NONE) {
         // Never a guess: no write to any device, every setter a logging no-op, no retry.
         boardError_ = d.error;
-        logDetectionFault(ack);
-        EventJournal::log(JSrc::RELAY, JLvl::E, "board_error", "board=none addr=0 why=%s ack=0x%03X",
-                          relayBoardErrorToken(boardError_), (unsigned)ack);
+        logDetectionFault(ack, probe);
+        EventJournal::log(JSrc::RELAY, JLvl::E, "board_error", "board=none addr=0 why=%s ack=0x%03X probe=%s",
+                          relayBoardErrorToken(boardError_), (unsigned)ack, relayKindProbeToken(probe.verdict));
         return false;
+    }
+    if (d.manualFallback) {
+        // Manual xl9535 / tca9554 setting, probe inconclusive: the setting decides (owner
+        // decision 2026-12-18). A wrong manual choice still cannot energize a relay (design D6).
+        Debug::printfFeature(DebugFeature::RELAY,
+            "[RELAY] WARNING: kind probe @0x%02X %s — using %s from the setting, NOT confirmed by "
+            "the probe\n",
+            (unsigned)d.address, relayKindProbeToken(probe.verdict), relayBoardKindName(d.kind));
+        EventJournal::log(JSrc::RELAY, JLvl::W, "board_probe", "board=%s addr=0x%02X probe=%s src=setting",
+                          relayBoardKindName(d.kind), (unsigned)d.address, relayKindProbeToken(probe.verdict));
     }
 
     // 3. Latch the board and build its masks.
@@ -248,6 +314,9 @@ bool RelayController::begin() {
     if (d.kind == RelayBoardKind::PCA9557) {
         port = &pca_;
         table_ = &RELAY_TABLE_PCA9557;
+    } else if (d.kind == RelayBoardKind::TCA9554) {
+        port = &tca_[d.address - TCA9554_ADDR_MIN];
+        table_ = &RELAY_TABLE_TCA9554;
     } else {
         port = &xl_[d.address - XL9535_ADDR_MIN];
         table_ = &RELAY_TABLE_XL9535;
@@ -276,9 +345,9 @@ bool RelayController::begin() {
     boardAddr_ = d.address;
 
     Debug::printfFeature(DebugFeature::RELAY,
-        "[RELAY] Relay board: %s @0x%02X (setting %s); masks ign 0x%02X start 0x%02X light 0x%02X "
-        "lock 0x%02X washer 0x%02X reserved 0x%02X\n",
-        port_->name(), boardAddr_, relayBoardSettingToken(bootSetting_),
+        "[RELAY] Relay board: %s @0x%02X (setting %s, kind probe %s); masks ign 0x%02X start 0x%02X "
+        "light 0x%02X lock 0x%02X washer 0x%02X reserved 0x%02X\n",
+        port_->name(), boardAddr_, relayBoardSettingToken(bootSetting_), relayKindProbeToken(probe.verdict),
         maskIgnition_, maskStarter_, maskFrontLight_, m.wheelLock, maskWasher_, maskReserved_);
 
     // 4. Hardware-safe all-off init (output → polarity → config → pin verify).
@@ -793,6 +862,8 @@ void RelayController::attemptRecovery() {
     if (port_ == nullptr) {
         return;   // detection faults are never retried
     }
+    // The LATCHED port only: no re-detection and no kind probe here (change
+    // add-tca9554-relay-board-detection D5) — a swapped board is a reboot matter.
     // The starter bit is NEVER seeded into the latch by a recovery: if the shadow holds it,
     // the starter escalation applies first (all-off, ignition OFF, crank inhibit) and the
     // recovery seeds that all-off state.
