@@ -480,7 +480,8 @@ the master cylinder, wired as follows: X150 pin 1 (power) directly to the 12 V b
 wire, without a diode or converter; pin 9 to ground common with the control board; pin 20 (Wake) to
 the ACC / ignition line switched by Relay_1; pin 18 CAN-H and pin 10 CAN-L to the board's CAN bus
 (X13). The pedal-travel sensor connector (X158) SHALL stay connected. Pins 25 / 16 (the unit's second
-bus) SHALL NOT be connected. No new relay SHALL be added; Relay_7/8 stay reserved.
+bus) SHALL NOT be connected. No new relay SHALL be added for it; Relay_7 stays reserved (Relay_8 is
+the headlight washer pump, see `vehicle-systems` "Headlight Washer Pulse").
 
 #### Scenario: Power path can absorb regeneration
 - **WHEN** the rod returns quickly and the unit feeds energy back into its supply

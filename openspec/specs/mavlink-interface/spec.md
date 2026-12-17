@@ -437,7 +437,7 @@ as the primary control source.
 
 ### Requirement: Relay Controller for Ignition and Lights
 The system SHALL provide a `RelayController` class to manage relay outputs for ignition
-states, front light control and the lock, driven by commands decoded from the MAVLink
+states, front light control, the lock and the headlight-washer pulse, driven by commands decoded from the MAVLink
 interface or the web portal. The relays SHALL be driven through the external relay board's expander
 — the PCA9557 relay board at `0x1F` or the XL9535-K8V5 relay board at `0x20`..`0x27`, selected once
 at boot (see `gpio-expander` "Relay Board Selection and Detection") — rather than through direct
@@ -456,10 +456,12 @@ active board's table. Aztec buggy assignment (masks shown for the PCA9557 / XL95
 | Starter | `RELAY_SET_STARTER` | `0b00100000` | `0b00000010` | Relay_2 |
 | Front light | `RELAY_SET_FRONT_LIGHT` | `0b01000000` | `0b00000100` | Relay_3 |
 | Lock | `RELAY_SET_WHEEL_LOCK` | `0b10001100` | `0b00111000` | Relay_4 + Relay_5 + Relay_6, switched together |
-| Reserved | `RELAY_SET_RESERVED` | `0b00000011` | `0b11000000` | Relay_7, Relay_8 — spare; off except in the web relay test |
+| Headlight washer | `RELAY_SET_WASHER` | `0b00000010` | `0b10000000` | Relay_8 — timed pulse (see `vehicle-systems` "Headlight Washer Pulse") |
+| Reserved | `RELAY_SET_RESERVED` | `0b00000001` | `0b01000000` | Relay_7 — spare, never used by a function; off except in the web relay test |
 
 The lock is fitted on the aztec buggy (`RELAY_WHEEL_LOCK_FITTED = 1`). The `EFI_STATUS`
-digital-output bitmask layout SHALL be unchanged, and its bit0 (`EFI_DIGITAL_FLAG_WHEEL_LOCK`) SHALL
+digital-output bitmask layout SHALL be unchanged except for the new bit4 `EFI_DIGITAL_FLAG_WASHER`
+(see "Headlight Washer State in the EFI_STATUS Digital-Output Bitmask"), and its bit0 (`EFI_DIGITAL_FLAG_WHEEL_LOCK`) SHALL
 report the lock. MAVLink servo channel 7 SHALL NOT drive the lock on any build (see
 `vehicle-systems` "Lock Not Driven by an RC Channel"); the lock is requested only by the web
 `set_wheel_lock` command and the GCS lock command.
@@ -503,15 +505,17 @@ report the lock. MAVLink servo channel 7 SHALL NOT drive the lock on any build (
 
 #### Scenario: Spare relays are never energized
 - **WHEN** any relay state changes through a MAVLink- or web-decoded vehicle function
-- **THEN** every reserved bit — Relay_7 and Relay_8, at the active board's port bits — SHALL be
+- **THEN** every reserved bit — Relay_7, at the active board's port bits — SHALL be
   written LOW unless the web relay test (ignition OFF only) energizes that relay
-- **AND** a MAVLink ignition command that leaves `OFF`, a front-light ON, or a LOCK SHALL clear every
-  web test relay first
+- **AND** Relay_8 SHALL be written HIGH only while a headlight-washer pulse runs (or the web relay test
+  energizes it)
+- **AND** a MAVLink ignition command that leaves `OFF`, a front-light ON, a LOCK or a washer start SHALL
+  clear every web test relay first
 
 #### Scenario: Fail-safe all relays off
 - **WHEN** `allOff()` is called (fail-safe trigger)
-- **THEN** the ignition mask, the starter mask and the front-light mask are set LOW
-- **AND** internal state is reset to safe defaults (OFF, lights off)
+- **THEN** the ignition mask, the starter mask, the front-light mask and the washer mask are set LOW
+- **AND** internal state is reset to safe defaults (OFF, lights off, no washer pulse)
 - **AND** the lock mask SHALL hold its last commanded state
 - **AND** every web test relay is released, so every relay outside the lock mask is LOW
 - **AND** the fail-safe write is verified by pin read-back like any other relay write
@@ -1158,16 +1162,18 @@ SHALL be compared with `MAVLINK_CMD_PARAM_EPSILON`, never with `==`, and `NaN` S
 | 3 | Headlight | OFF 0, ON 1 | bit3 |
 | 4 | Diff lock | OFF 0, ON 1 | bit4 |
 | 5 | Handbrake | OFF 0 (release), ON 1 (apply) | bit5 |
+| 6 | Headlight washer | 0 stop, 1 wash (timed pulse; restarts a running one) | bit6 |
 
 Every such command SHALL be answered with exactly one `COMMAND_ACK` to the requester:
 - `MAV_RESULT_ACCEPTED` — accepted for execution, also when the vehicle is already in the
   requested state;
 - `MAV_RESULT_TEMPORARILY_REJECTED` — an interlock refused it, with the reason in `result_param2`:
   1 engine not running, 2 speed above `TRANS_SPEED_INTERLOCK_THRESHOLD_MS` (1.4 m/s), 3 fail-safe /
-  not under MAVLink control, 4 speed above 3 km/h (handbrake apply);
+  not under MAVLink control, 4 speed above 3 km/h (handbrake apply), 5 ignition not on or engine
+  start in progress (headlight washer);
 - `MAV_RESULT_DENIED` — `param2` not finite, not an integer within the tolerance, or not in the
   function's table;
-- `MAV_RESULT_UNSUPPORTED` — `param1` not finite or not an integer 0…5, or a function (or gear H)
+- `MAV_RESULT_UNSUPPORTED` — `param1` not finite or not an integer 0…6, or a function (or gear H)
   whose capability bit is clear on this build;
 - `MAV_RESULT_FAILED` — the vehicle could not execute it (see "GCS Vehicle Command Interlocks" and
   "GCS Handbrake Command").
@@ -1185,7 +1191,7 @@ sink, every `MAV_CMD_USER_2` SHALL be answered `UNSUPPORTED`.
   sent to the requester
 
 #### Scenario: Unknown function
-- **WHEN** `param1` is 6, −1, 2.5 or `NaN`
+- **WHEN** `param1` is 7, −1, 2.5 or `NaN`
 - **THEN** the ACK SHALL be `MAV_RESULT_UNSUPPORTED` and no vehicle state SHALL change
 
 #### Scenario: Function not on this vehicle
@@ -1201,6 +1207,13 @@ sink, every `MAV_CMD_USER_2` SHALL be answered `UNSUPPORTED`.
 - **WHEN** `param2` is 1.005 for the headlight
 - **THEN** it SHALL be taken as 1 (ON)
 
+#### Scenario: Headlight washer values
+- **WHEN** `param1` is 6 and `param2` is 2, 0.5 or `NaN`
+- **THEN** the ACK SHALL be `MAV_RESULT_DENIED` and Relay_8 SHALL not change
+- **AND WHEN** `param1` is 6 and `param2` is 1 on a firmware before this change
+- **THEN** the ACK SHALL be `MAV_RESULT_UNSUPPORTED` (capability bit6 clear), so a ground station can
+  tell the function is missing
+
 #### Scenario: Broadcast is not answered
 - **WHEN** `MAV_CMD_USER_2` arrives with `target_component` 0
 - **THEN** no `COMMAND_ACK` SHALL be sent and no vehicle state SHALL change
@@ -1209,11 +1222,15 @@ sink, every `MAV_CMD_USER_2` SHALL be answered `UNSUPPORTED`.
 `MAV_CMD_USER_2` with `param1` 0 SHALL be answered `MAV_RESULT_ACCEPTED` with the answer in
 `result_param2`, without changing any vehicle state:
 - `param2` 0 — capability bitmask: bit0 gears R/N/L, bit1 gear H, bit2 ignition, bit3 headlight,
-  bit4 diff lock, bit5 handbrake, bits 6–15 reserved = 0, and `progress` = the control-protocol
-  version (1). A bit SHALL be set only when the function works on this build: on the quad bike
-  (`master`) the mask SHALL be `0x1F` and bit5 SHALL never be set; on the buggy (`aztec`) it SHALL
-  be `0x3F` when the X6 parking-brake driver initialised at boot and `0x1F` otherwise. The mask SHALL
-  be fixed at boot.
+  bit4 diff lock, bit5 handbrake, bit6 headlight washer, bits 7–15 reserved = 0, and `progress` =
+  the control-protocol version (1). A bit SHALL be set only when the function works on this build:
+  on the quad bike (`master`) the mask SHALL be `0x5F` and bit5 SHALL never be set; on the buggy
+  (`aztec`) it SHALL be `0x7F` when the X6 parking-brake driver initialised at boot and `0x5F`
+  otherwise, when the washer fitted switch is on. Bit6 SHALL follow the persisted washer fitted
+  switch (see `vehicle-systems` "Headlight Washer Fitted Switch"): with it off — the default — the
+  masks SHALL be quad `0x1F`, buggy `0x3F` / `0x1F`, exactly as before this change. Bits 0–5 SHALL be
+  fixed at boot; bit6 SHALL change at runtime when the switch changes, and the query SHALL always
+  answer the current mask. Relay availability is runtime and gives `FAILED`, it does not clear bit6.
 - `param2` 1 — firmware version `major*10000 + minor*100 + patch` parsed from `FIRMWARE_VERSION`
   (1.5.30 → 10530).
 - `param2` 2 — hardware version: bits 0–7 board revision (0 = `Control_v0`), bits 8–15 vehicle type
@@ -1225,11 +1242,12 @@ display only.
 
 #### Scenario: Caps query on the quad bike
 - **WHEN** the quad bike receives `param1` 0, `param2` 0
-- **THEN** the ACK SHALL be `ACCEPTED` with `result_param2` 31 (`0x1F`) and `progress` 1
+- **THEN** the ACK SHALL be `ACCEPTED` with `result_param2` 95 (`0x5F`) and `progress` 1 when the
+  washer is fitted, and 31 (`0x1F`) when it is not
 
 #### Scenario: Caps query on the buggy
 - **WHEN** the buggy with an initialised X6 driver receives the caps query
-- **THEN** `result_param2` SHALL be 63 (`0x3F`)
+- **THEN** `result_param2` SHALL be 127 (`0x7F`) with the washer fitted and 63 (`0x3F`) without
 
 #### Scenario: Firmware version
 - **WHEN** firmware 1.5.30 receives `param1` 0, `param2` 1
@@ -1248,15 +1266,28 @@ The system SHALL send a `NAMED_VALUE_INT` named `QB_CAPS` from this component ev
 (`VCMD_CAPS_TX_MS`), the first one on the first report after boot, with value = capability bitmask
 (bits 0–15) | control-protocol version << 24, bits 16–23 zero. It SHALL use the 10-byte zero-padded
 name handling of `sendNamedInt()` and SHALL be sent whatever the link or vehicle state. It is a
-safety net for a lost query answer.
+safety net for a lost query answer. When the capability mask changes at runtime (bit6, washer fitted
+switch) the vehicle layer SHALL hand the new mask to `MavlinkInterface`, which SHALL send `QB_CAPS`
+with it on the next report (within one report period) and then continue the 10 s period from there;
+caps queries SHALL answer the new mask at once.
 
 #### Scenario: Quad bike
 - **WHEN** 10 s have elapsed since the last `QB_CAPS` on the quad bike
-- **THEN** a `QB_CAPS` with value 16777247 (`0x1F | 1 << 24`) SHALL be sent
+- **THEN** a `QB_CAPS` with value 16777311 (`0x5F | 1 << 24`) SHALL be sent with the washer fitted,
+  and 16777247 (`0x1F | 1 << 24`) with it not fitted
 
 #### Scenario: Buggy with the parking brake
 - **WHEN** `QB_CAPS` is sent on the buggy with an initialised X6 driver
-- **THEN** its value SHALL be 16777279 (`0x3F | 1 << 24`)
+- **THEN** its value SHALL be 16777343 (`0x7F | 1 << 24`) with the washer fitted, and 16777279
+  (`0x3F | 1 << 24`) with it not fitted
+
+#### Scenario: Washer switch toggled with a GCS connected
+- **WHEN** the washer fitted switch is turned on on the quad bike while a ground station is connected
+- **THEN** a `QB_CAPS` with value 16777311 SHALL be sent on the next report, without waiting for the
+  10 s period
+- **AND WHEN** it is turned off again
+- **THEN** the next report SHALL carry `QB_CAPS` 16777247 and `param1` 6 SHALL be answered
+  `MAV_RESULT_UNSUPPORTED`
 
 ### Requirement: Ignition State Broadcast
 The system SHALL send a `NAMED_VALUE_INT` named `IGN_STATE` from this component with the APPLIED
@@ -1290,8 +1321,19 @@ unknown functions SHALL keep answering `UNSUPPORTED`.
 
 #### Scenario: Adding a function
 - **WHEN** a seventh function is added in a later firmware
-- **THEN** it SHALL use `param1` 6 and capability bit6
+- **THEN** it SHALL use `param1` 6 and capability bit6 (taken by the headlight washer)
 - **AND** the protocol version SHALL stay 1
+
+#### Scenario: Adding a function after the headlight washer
+- **WHEN** an eighth function is added in a later firmware
+- **THEN** it SHALL use `param1` 7 and capability bit7
+- **AND** the protocol version SHALL stay 1
+
+#### Scenario: Timed-pulse function with a state bit
+- **WHEN** a function is a timed pulse rather than an on/off state (the headlight washer)
+- **THEN** it MAY take the next free `EFI_STATUS.pt_compensation` state bit meaning "running"; the
+  headlight washer takes bit4 (`0x10`), bits 2–3 being reserved for the buggy's parking brake on
+  every build
 
 ### Requirement: Parking Brake State in the EFI_STATUS Digital-Output Bitmask
 The `EFI_STATUS.pt_compensation` digital-output bitmask SHALL report the aztec parking-brake state
@@ -1300,12 +1342,15 @@ in two new bits, next to bit0 `EFI_DIGITAL_FLAG_WHEEL_LOCK` and bit1 `EFI_DIGITA
 - bit3 `EFI_DIGITAL_FLAG_PARK_BRAKE_UNSETTLED` (0x08) SHALL be set when the state is `APPLYING`,
   `RELEASING` or `UNKNOWN`.
 
-Both bits clear SHALL mean `RELEASED`. Bits 0 and 1 SHALL keep their meaning, and bits 4–7 SHALL
-stay 0. The bitmask SHALL be assembled with the other flags in `src/main.cpp`, and
-`MAVLINK_SETUP.md` SHALL document the new bits and the value range 0–15.
+Both bits clear SHALL mean `RELEASED`. Bits 0 and 1 SHALL keep their meaning, bit4 SHALL be the
+headlight washer (see "Headlight Washer State in the EFI_STATUS Digital-Output Bitmask"), and bits
+5–7 SHALL stay 0. The bitmask SHALL be assembled with the other flags in `src/main.cpp`, and
+`MAVLINK_SETUP.md` SHALL document the bits and the value range 0–31 (0–15 while no washer pulse
+runs).
 
 #### Scenario: Applied
-- **WHEN** the park brake is `APPLIED`, the lock is released and the light is off
+- **WHEN** the park brake is `APPLIED`, the lock is released, the light is off and no washer pulse
+  runs
 - **THEN** `pt_compensation` SHALL be 4.0
 
 #### Scenario: Running or unknown
@@ -1323,7 +1368,10 @@ stay 0. The bitmask SHALL be assembled with the other flags in `src/main.cpp`, a
 
 #### Scenario: Existing bits unchanged
 - **WHEN** the lock is engaged and the park brake is `APPLIED`
-- **THEN** bit0 and bit2 SHALL both be 1 (`pt_compensation` = 5.0 with the light off)
+- **THEN** bit0 and bit2 SHALL both be 1 (`pt_compensation` = 5.0 with the light off and no washer
+  pulse)
+- **AND WHEN** a washer pulse then runs
+- **THEN** bit4 SHALL also be 1 (`pt_compensation` = 21.0) and bits 0–3 SHALL be unchanged
 
 ### Requirement: Service Brake Status Text
 On the aztec buggy the MAVLink interface SHALL tell the ground station when the iBooster service
@@ -1408,4 +1456,29 @@ validity of that effective RPM rather than on CAN health. No tacho value SHALL b
 - **THEN** no `NAMED_VALUE_FLOAT` for the tacho frequency SHALL be sent, because all
   `NAMED_VALUE_FLOAT` messages share one message id and collide in a name-agnostic store; the tacho
   frequency is a calibration value available in web telemetry
+
+### Requirement: Headlight Washer State in the EFI_STATUS Digital-Output Bitmask
+The `EFI_STATUS.pt_compensation` digital-output bitmask SHALL report a running headlight-washer
+pulse in bit4 `EFI_DIGITAL_FLAG_WASHER` (`0x10`) on both vehicles, next to bit0
+`EFI_DIGITAL_FLAG_WHEEL_LOCK` and bit1 `EFI_DIGITAL_FLAG_FRONT_LIGHT`; bits 2–3 SHALL stay the
+buggy's parking-brake bits (always 0 on the quad bike) and SHALL NOT be reused. Bit4 SHALL be set
+exactly while `RelayController` reports a pulse running (`isWasherOn()`), and SHALL be 0 after the
+normal end of the pulse, after every abort (ignition OFF, crank, `allOff()`, relay fault, GCS stop,
+washer fitted switch turned off), while the relay board is unavailable and whenever the washer is
+not fitted. The other bits SHALL NOT be affected. The bit is assembled
+with the other flags where the report is built (`src/main.cpp`) and sent with the normal
+`EFI_STATUS` rate; current GCS clients decode the word bit by bit and ignore an unknown bit4.
+
+#### Scenario: Bit set during a pulse
+- **WHEN** a 3000 ms washer pulse runs with the front light on
+- **THEN** `pt_compensation` SHALL have bit4 and bit1 set (`0x12`), and bit0, bit2 and bit3 SHALL be
+  as they were before the pulse
+
+#### Scenario: Bit cleared after the normal end
+- **WHEN** the pulse ends by itself after 3000 ms
+- **THEN** the next `EFI_STATUS` SHALL have bit4 clear and the other bits unchanged
+
+#### Scenario: Bit cleared after an abort
+- **WHEN** the ignition is switched OFF 1000 ms into a pulse
+- **THEN** the next `EFI_STATUS` SHALL have bit4 clear
 
