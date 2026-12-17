@@ -186,7 +186,9 @@ Relay assignment (aztec buggy). The PCA9557 board's IO routing is **not** 1:1 wi
 pending bench confirmation). The firmware SHALL therefore address each function by a whole-port mask
 built at `begin()` from the relay-number set (see "Relay Port Mask Construction"). On the aztec buggy
 no function is paired, and the relays not assigned below are reserved and SHALL be driven off except
-while the web relay test (see "Web Relay Test") energizes one:
+while the web relay test (see "Web Relay Test") energizes one. Relay_8 drives the headlight washer
+pump (see `vehicle-systems` "Headlight Washer Pulse") on both vehicles; Relay_7 SHALL stay reserved
+(owner decision 2026-11-25: Relay_7 was faulty on some relay boards):
 
 | Relay | PCA9557 IO (connector) | XL9535 bit | Function | Set constant |
 |-------|------------------------|-----------|----------|--------------|
@@ -197,7 +199,7 @@ while the web relay test (see "Web Relay Test") energizes one:
 | Relay_5 | IO3 (X8) | P0.4 | Lock (specified in a later change) — reserved | `RELAY_SET_RESERVED` |
 | Relay_6 | IO2 (X9) | P0.5 | Lock (specified in a later change) — reserved | `RELAY_SET_RESERVED` |
 | Relay_7 | IO0 (X10) | P0.6 | Spare | `RELAY_SET_RESERVED` |
-| Relay_8 | IO1 (X11) | P0.7 | Spare | `RELAY_SET_RESERVED` |
+| Relay_8 | IO1 (X11) | P0.7 | Headlight washer pump (timed pulse) | `RELAY_SET_WASHER` |
 
 The quad bike's front-wheel lock is not fitted on the aztec buggy: there SHALL be no wheel-lock set,
 and `RELAY_WHEEL_LOCK_FITTED` SHALL be `0`.
@@ -224,8 +226,10 @@ and `RELAY_WHEEL_LOCK_FITTED` SHALL be `0`.
 - **WHEN** any relay state changes
 - **THEN** the driver SHALL update an 8-bit output shadow byte and write the entire output port
 - **AND** each function SHALL be set or cleared as its whole runtime mask
-- **AND** every reserved bit (Relay_4..Relay_8) SHALL be written as off unless the web relay test
+- **AND** every reserved bit (Relay_4..Relay_7) SHALL be written as off unless the web relay test
   energizes that relay
+- **AND** the washer bit (Relay_8) SHALL be written as on only while a headlight-washer pulse runs or
+  the web relay test energizes Relay_8
 - **AND** no read-modify-write of the output register SHALL be used
 
 #### Scenario: The non-1:1 IO routing is honored
@@ -246,8 +250,11 @@ and `RELAY_WHEEL_LOCK_FITTED` SHALL be `0`.
   `0x03` (XL9535)
 - **WHEN** the front light is on
 - **THEN** Relay_3 SHALL be energized
+- **WHEN** a headlight-washer pulse runs
+- **THEN** Relay_8 SHALL be energized (pin bit `0x02` on the PCA9557 board, `0x80` on the XL9535
+  board) together with the ignition relay, and released when the pulse ends
 - **AND** outside the web relay test no function or ignition state SHALL energize Relay_4, Relay_5,
-  Relay_6, Relay_7 or Relay_8
+  Relay_6 or Relay_7, and nothing but a washer pulse SHALL energize Relay_8
 
 #### Scenario: Public API is unchanged for callers
 - **WHEN** existing callers use `setIgnitionState()`, `requestCrank()`, `setFrontLight()`,
@@ -485,12 +492,14 @@ sets (bit0 = Relay_1 … bit7 = Relay_8), not as port masks, and `RelayControlle
 build the function port masks from the detected board's Relay_N → bit table: the PCA9557
 `Relay.PrjPcb` table (Relay_1=IO4, Relay_2=IO5, Relay_3=IO6, Relay_4=IO7, Relay_5=IO3, Relay_6=IO2,
 Relay_7=IO0, Relay_8=IO1) or the XL9535 identity table. Aztec sets: ignition = {1}, starter = {2},
-front light = {3}, reserved = {4..8}.
+front light = {3}, headlight washer = {8} (`RELAY_SET_WASHER`), reserved = {4..7}.
 
 #### Scenario: Compile-time invariants on both tables
 - **WHEN** the firmware or the native tests are compiled
-- **THEN** constexpr checks SHALL prove the function sets disjoint and, with the reserved set,
-  covering Relay_1..Relay_8
+- **THEN** constexpr checks SHALL prove the function sets (washer included) disjoint and, with the
+  reserved set, covering Relay_1..Relay_8
+- **AND** the washer set SHALL be proven non-empty and equal to Relay_8 alone, so Relay_7 can never be
+  part of a function
 - **AND** each table SHALL be proven a permutation of the eight port bits
 - **AND** the masks mapped through each table SHALL be disjoint and OR to `0xFF`
 
@@ -501,9 +510,11 @@ front light = {3}, reserved = {4..8}.
 
 #### Scenario: Masks per board
 - **WHEN** the aztec sets are mapped through the PCA9557 table
-- **THEN** ignition SHALL be `0x10`, starter `0x20`, front light `0x40`, reserved `0x8F`
+- **THEN** ignition SHALL be `0x10`, starter `0x20`, front light `0x40`, washer `0x02`, reserved
+  `0x8D`
 - **WHEN** they are mapped through the XL9535 table
-- **THEN** ignition SHALL be `0x01`, starter `0x02`, front light `0x04`, reserved `0xF8`
+- **THEN** ignition SHALL be `0x01`, starter `0x02`, front light `0x04`, washer `0x80`, reserved
+  `0x78`
 
 ### Requirement: Relay Expander Reset Recovery
 The system SHALL recover a faulted relay port without a reboot once a board has been detected: every
