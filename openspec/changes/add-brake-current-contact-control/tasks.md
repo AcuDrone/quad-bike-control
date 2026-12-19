@@ -8,6 +8,13 @@
   expected.
 - [x] 0.0b Owner facts 2026-12-18 applied: In5 broken from the factory; zero point found by the
   retract current (internal limit switch); overrun covered by the margin.
+- [x] 0.0c Owner decision 2026-12-19 applied: `pwm_max` default 60 % (was 100), fixed without
+  vehicle measurements; approach to contact still at full drive; weaker braking accepted as a
+  risk and checked in §10.4 / §10.7 / §10.11 (proposal decision 21, design D13 / R23).
+- [x] 0.0d Owner decision 2026-12-19 applied: `pwm_min` default 30 % (was 20 %), because at 20 %
+  duty the free rod practically does not move (duty sweep, design Context); the stick maps to
+  30–60 % by default; the risk that 30 % is too strong for a light brake or does not hold the
+  pads is checked in §10.4 (proposal decision 22, design D13).
 - [ ] 0.1 Proposal approved by the owner. Open: design Q2 (no usable rise at contact or no clean
   collapse at the internal limit) and Q8 (accept / strike D22); both are decided after §4.
 - [ ] 0.2 Hardware check on the quad: visually read the IS resistor marking on the fitted IBT-2;
@@ -245,6 +252,20 @@
     - blanking: the extend bump at ≈ 134–164 ms seen again, harmless to detection.
     Still missing: everything on the real pads (`C`, rise at pads, piston step, R3), 25 % strokes,
     other supply voltages. No placeholder changed.
+  - Duty sweep 2026-12-19 afternoon (free rod, 13.7 V, one stroke each at 20 / 30 / 40 %; design
+    Context "Duty sweep, free rod"; speeds from the following full-drive retract time at
+    ≈ 22.4 mm/s, ±10 %):
+    - 20 % (drive 51), 4 s: ≈ 13 mV flat; the retract drew no current at all ⇒ the rod did not
+      leave the internal switch (≈ 0 mm, not the analyser's "108 ms ≈ 2 mm");
+    - 30 % (drive 77): ≈ 8–13 mV (many 0 mV samples), ≈ 21 mV after 2.5 s, max 55; aborted at
+      2793 ms by the host 2 × stall rule with no obstacle (false); retract collapse 447 ms ⇒
+      ≈ 10 mm ⇒ ≈ 3.6 mm/s (≈ 16 % of full);
+    - 40 % (drive 102), 4 s: ≈ 40 → 50 mV, max 141; retract collapse 1179 ms ⇒ ≈ 26 mm ⇒
+      ≈ 6.6 mm/s (≈ 30 %); the D5 rule replayed fires falsely at 2728 ms;
+    - 50 % (earlier stroke): ≈ 8.5 mm/s (≈ 38 %).
+    Interpretation: the rod starts moving between 20 and 30 %; the current is reliably visible
+    only from ≈ 40 %; normalisation fails more the lower the duty; contact cannot be searched by
+    current at reduced duty (R21, R22, R24). Force at the pads per duty not measured (free rod).
 - [ ] 4.3a Restart blanking: from the slider, stop the rod a few mm short of the pads (by eye /
   feeler), then a 100 % test stroke. Read the start-up inrush length → `BRAKE_IS_RESTART_BLANK_MS`.
   Check that contact is still confirmed within margin + 70 ms.
@@ -298,6 +319,11 @@
     24 ms). Missing: ≥ 20 cycles to the real pads, cold / warm and low / high battery, the
     caliper coast, the 40 % retract cycles — and they must now also time the slow section, since
     speed is not proportional to duty (D22 note, R22).
+  - Duty sweep 2026-12-19 (free rod, extend): 40 % ran at ≈ 6.6 mm/s (≈ 30 % of full, ±10 %), so
+    D22's 200 ms slow window would take ≈ 0.6–0.75 s (≈ 0.4–0.55 s extra, not 0.3 s); the 40 %
+    free current (≈ 40–50 mV raw, single samples ≈ 15 mV) puts a 30 %-of-reference collapse test
+    near the noise; don't go below 40 % for the slow section (design D22 note). The 40 % retract
+    cycles themselves are still missing.
 - [ ] 4.8 Margin sizing from 4.7: `BRAKE_STANDBY_MARGIN_MS` ≥ spread + 60 ms (design D9). If the
   needed margin exceeds ≈ 40 % of `C`, report to the owner before stage 2.
   - Not possible yet (no `C`). Free-rod data: the end-point spread at one voltage is ≈ 29 ms, but
@@ -311,6 +337,17 @@
     with `pwm_max` 100 keeps 100 % into the pads until the 5 s heat cap, while 100 % into a rigid
     stop saturated the sense in ≈ 150 ms (the `pwm_max` default / heat-cap time); D22's cost
     figure assumes speed ∝ duty, which the data contradicts.
+  - Owner decision 2026-12-19 (decision 21, design D13 / R23): `pwm_max` default **60 %**, fixed
+    now without vehicle measurements; only the duty after contact is capped, the approach stays at
+    full drive. Accepted risk: weaker braking than 1.6.10. The vehicle check of braking strength
+    at 60 % is listed in §10.4 (force at full stick), §10.7 (slope hold) and §10.11 (stopping
+    distance vs 1.6.10); if it is too weak, raise `pwm_max` from the card and report to the owner.
+    Still open for this review: whether the heat cap (50 % / 5 s) is still wanted next to a 60 %
+    ceiling (design D15 note).
+  - Owner decision 2026-12-19 (decision 22, design D13): `pwm_min` default **30 %** (was 20 %):
+    at 20 % the free rod practically does not move (duty sweep, 4.3 note). With both defaults the
+    stick maps to 30–60 % after contact; the heat cap then acts above ≈ 68 % stick. For this
+    review: D22's slow-finish cost re-estimated from the sweep (4.7 note).
 
 ## Stage 2 — contact control (firmware 1.6.11; only after §4.9)
 
@@ -340,7 +377,7 @@
     latches);
   - wrap-safe time helpers.
 - [ ] 5.2 `include/BrakeLaw.h`: `pwm_min` / `pwm_max` validation and or-default helpers (5–100,
-  min ≤ max, defaults 20 / 100); hold-drive helpers removed with their constants.
+  min ≤ max, defaults 30 / 60, owner decisions 22 / 21); hold-drive helpers removed with their constants.
 - [ ] 5.3 `include/Constants.h`: the stage-2 constants with the bench values from §4.9:
   - `BRAKE_IS_BLANK_MS`, `BRAKE_IS_BASE_MS`, `BRAKE_IS_RESTART_BLANK_MS`,
     `BRAKE_IS_MIN_BASE_MV`, `BRAKE_CONTACT_RATIO`, `BRAKE_CONTACT_MIN_RISE_MV`,
@@ -356,7 +393,8 @@
   - `BRAKE_STANDBY_TIMEOUT_MS` 5000;
   - `BRAKE_STICK_DEADBAND_PCT` 2;
   - `BRAKE_HEAT_CAP_PCT` 50, `BRAKE_HEAT_AFTER_MS` 5000;
-  - `BRAKE_PWM_MIN_*` / `BRAKE_PWM_MAX_*`, NVS keys `pwm_min` / `pwm_max`;
+  - `BRAKE_PWM_MIN_*` / `BRAKE_PWM_MAX_*` (`BRAKE_PWM_MIN_DEFAULT` 30, owner decision 22;
+    `BRAKE_PWM_MAX_DEFAULT` 60, owner decision 21), NVS keys `pwm_min` / `pwm_max`;
   - remove `BRAKE_HOLD_*` (`hold_pwm` documented as orphaned);
   - `FIRMWARE_VERSION` "1.6.11".
 - [ ] 5.4 `VehicleController`:
@@ -402,8 +440,8 @@
 - [ ] 6.1 Calibration → brake card:
   - travel slider unchanged, help text reworded (fallback, search and retract limits);
   - hold row replaced by two sliders "ШІМ найлегшого гальмування, %" / "Lightest brake PWM, %"
-    (5–100 step 5, default 20) and "ШІМ повного гальмування, %" / "Full brake PWM, %" (5–100
-    step 5, default 100), one command each on `change`, with a drag guard;
+    (5–100 step 5, default 30) and "ШІМ повного гальмування, %" / "Full brake PWM, %" (5–100
+    step 5, default 60), one command each on `change`, with a drag guard;
   - local check min ≤ max;
   - status lines: In5 relabelled "Датчик In5 (не використовується)" / "In5 sensor (not used)",
     current, zero kind, state (incl. probe / pre-take-up), fallback reason (warning
@@ -418,7 +456,9 @@
   - standby, release and retreat (5 s / throttle);
   - the full delay with no learned point;
   - the fallback;
-  - that the PWM sliders are % duty.
+  - that the PWM sliders are % duty, and that both are the duty after pad contact (the approach
+    to the pads always runs at full drive): lightest 30 %, full 60 % by default; below ≈ 30 %
+    the rod may not move at all (bench: none at 20 %).
 
 ## 7. Tests (stage 2)
 - [ ] 7.1 `test/test_brake_contact_law` (+ `platformio.ini` `test_filter` and header comment):
@@ -461,7 +501,9 @@
   - force follows the stick;
   - releases after 5 s or on throttle;
   - the first brake without a learned point has the old delay;
-  - two PWM sliders replace "hold";
+  - two PWM sliders replace "hold"; after the pads are reached the stick presses from 30 %
+    (lightest) to 60 % (full) (raise full brake in the card if braking is too weak, lower or raise
+    the lightest brake if the first touch is too harsh or does not hold);
   - the rod's zero is now found by the motor current (the In5 sensor is broken and no longer
     used); the card's In5 line is a diagnostic only;
   - falls back to the old timing, stick still dosing, with a journal warning;
@@ -482,7 +524,7 @@
   - single version / changelog line per aztec's convention.
 
 ## 10. Stage-2 bench (quad; wheels off first, then on the ground)
-- [ ] 10.1 Flash 1.6.11 + LittleFS; the card shows min 20 / max 100; the hold row is gone; an old
+- [ ] 10.1 Flash 1.6.11 + LittleFS; the card shows min 30 / max 60; the hold row is gone; an old
   page's `set_brake_hold_pwm` gets the "removed" reply; reboot keeps the PWM values.
 - [ ] 10.2 Boot probe:
   - power-on, vehicle standing, ignition off → after the boot retreat the rod touches the pads
@@ -513,6 +555,17 @@
   stick; neutral → relax → standby, wheel free (else raise the margin or the relax time); after
   several apply / release cycles the next throttle release still does not peck. Tune `pwm_min` /
   `pwm_max`.
+  - Braking strength at the default `pwm_max` 60 % (owner decision 21, accepted risk R23): full
+    stick on the ground must brake at least as hard as 1.6.10 (same stop, compared by feel and by
+    the stopping distance of §10.11); the take-up to the
+    pads visibly at full drive, the duty dropping to ≤ 60 % at contact (recorder CSV); actuator
+    and IBT-2 temperature after repeated full-stick stops. If too weak, raise `pwm_max` in steps
+    of 10 and report the value to the owner.
+  - Lightest brake at the default `pwm_min` 30 % (owner decision 22; set from free-rod data only,
+    force at the pads unmeasured): the first stick movement past the deadband must give a gentle,
+    noticeable brake without a jolt, and the pads must stay pressed (no creeping back, wheel
+    dragged); residual risk: 30 % may be more than a light brake needs (jolt) or may not hold the
+    pads. Tune in steps of 5 and report the value to the owner.
 - [ ] 10.5 Without a learned point (probe skipped, after a software reboot): throttle release
   leaves the rod at the zero point; the first brake has the full ≈ 1 s delay and learns `C` only
   if its zero was `current` (after a parked boot it is `time`, so the second brake learns); then
@@ -524,7 +577,8 @@
   - IS lead to the mux disconnected → `bad_base` (or `no_rise`), latched, the brake still works.
 - [ ] 10.7 Strong brake held > 5 s → heat cap at 50 %, `heat_cap` journaled; check the vehicle
   holds on the steepest expected slope at the capped duty (else report to the owner to raise the
-  cap); actuator and
+  cap); with `pwm_min` 30 / `pwm_max` 60 the cap only trims stick above ≈ 68 % from 60 to 50 %
+  (design D15), so also check the hold at 60 % (stick > 68 %, < 5 s); actuator and
   BTS7960 temperature after a 2 min light hold.
 - [ ] 10.8 Retract timeout: simulate "current seen, never collapses" (hold the rod against a
   temporary stop short of the internal limit, or lower `BRAKE_RETRACT_COLLAPSE_PCT` in a test
@@ -535,7 +589,8 @@
   keeps the last command as before; a fail-safe during the boot probe aborts it.
 - [ ] 10.10 Web control: brake slider and web throttle follow the same cycle.
 - [ ] 10.11 Road test at low speed: no peck on throttle release, no jolt at light braking, no
-  drag while driving, stopping distance not worse than 1.6.10.
+  drag while driving, stopping distance not worse than 1.6.10 at the default `pwm_max` 60 % (owner
+  decision 21; a longer distance is the accepted risk R23 materialising: report to the owner).
 
 ## 11. Archive
 - [ ] 11.1 Archive on `master` after §10; `openspec validate --all --strict`.

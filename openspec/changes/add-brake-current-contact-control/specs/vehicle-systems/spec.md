@@ -375,13 +375,25 @@ From stage 2, a brake command SHALL be turned into a continuous extend PWM, held
 the command is non-zero. The motor SHALL stay energised because the hydraulics push the rod back.
 
 The PWM SHALL be `pwm_min + (B − 5) / 95 × (pwm_max − pwm_min)` in % duty, for a brake command B
-of 5–100 %, driven as `round(PWM × 255 / 100)`.
+of 5–100 %, driven as `round(PWM × 255 / 100)`. `pwm_min` (default 30 %) and `pwm_max`
+(default 60 %) (owner decisions 2026-12-19) SHALL set only the duty after pad contact; every move toward contact (pre-take-up,
+contact search, boot probe, time-based moves to position) SHALL keep full drive.
 
 #### Scenario: Brake from standby
 - **WHEN** a brake command arrives with the rod in standby
 - **THEN** the actuator SHALL extend at full drive (owner decision; no reduced-duty final
   approach) with the search from standby
 - **AND** on contact it SHALL be driven at PWM(B)
+
+#### Scenario: Full brake after contact is capped at the full-brake PWM
+- **WHEN** a 100 % brake command is held with the default settings and the rod has reached the pads
+- **THEN** the drive SHALL be 60 % duty (`round(60 × 255 / 100)` = 153), not full drive
+- **AND** the take-up to the pads before contact SHALL have run at full drive (+255)
+
+#### Scenario: Lightest brake after contact uses the lightest-brake PWM
+- **WHEN** a 5 % brake command is held with the default settings and the rod has reached the pads
+- **THEN** the drive SHALL be 30 % duty (`round(30 × 255 / 100)` = 77)
+- **AND** a 50 % brake command SHALL give `30 + 45 / 95 × 30` ≈ 44 % duty
 
 #### Scenario: Brake from the zero point
 - **WHEN** a brake command arrives with the rod released at the zero point
@@ -520,7 +532,8 @@ Brake Travel Time and PWM Range").
   slider under WEB)
 - **THEN** commands below 5 % SHALL be treated as 0 (released)
 - **AND** commands of 5–100 % SHALL be braking force, scaled from `pwm_min` to `pwm_max`
-- **AND** 100 % SHALL map to maximum braking force
+- **AND** 100 % SHALL map to maximum braking force, i.e. `pwm_max` (60 % duty by default) after pad
+  contact
 
 #### Scenario: Release brakes
 - **WHEN** BrakeSystem.release() is called
@@ -625,8 +638,8 @@ owned by `VehicleController`, stored in the NVS namespace `"brake"`:
 | Key | Meaning | Unit | Range | Default |
 |---|---|---|---|---|
 | `travel_ms` | full travel time | whole ms | `BRAKE_TRAVEL_MS_MIN`–`BRAKE_TRAVEL_MS_MAX`, 1000–3000 | `BRAKE_FULL_TRAVEL_TIME`, 1500 |
-| `pwm_min` | lightest brake | % duty | 5–100 | 20 |
-| `pwm_max` | full brake | % duty | `pwm_min`–100 | 100 |
+| `pwm_min` | lightest brake (duty after pad contact) | % duty | 5–100, not above `pwm_max` | 30 |
+| `pwm_max` | full brake (duty after pad contact) | % duty | `pwm_min`–100 | 60 |
 
 The former `hold_pwm` key SHALL no longer be read; it is left in NVS. The rate and the range checks
 SHALL be implemented by the pure header `include/BrakeLaw.h`, covered by the native test suite
@@ -639,7 +652,8 @@ SHALL be implemented by the pure header `include/BrakeLaw.h`, covered by the nat
 
 #### Scenario: Defaults on a unit without stored values
 - **WHEN** the system starts and the `"brake"` namespace or a key is missing
-- **THEN** the travel time SHALL be 1500 ms, `pwm_min` 20 % and `pwm_max` 100 %
+- **THEN** the travel time SHALL be 1500 ms, `pwm_min` 30 % and `pwm_max` 60 % (owner decisions
+  2026-12-19)
 
 #### Scenario: Stored values are restored
 - **WHEN** the system starts and `travel_ms` / `pwm_min` / `pwm_max` hold values within their

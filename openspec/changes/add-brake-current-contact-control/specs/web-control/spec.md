@@ -73,8 +73,8 @@ and SHALL persist before applying.
 
 #### Scenario: Set the PWM range
 - **WHEN** the operator releases the slider "ШІМ найлегшого гальмування, %" / "Lightest brake
-  PWM, %" or "ШІМ повного гальмування, %" / "Full brake PWM, %" (range 5–100, step 5, defaults 20
-  and 100, value label "N %")
+  PWM, %" or "ШІМ повного гальмування, %" / "Full brake PWM, %" (range 5–100, step 5, defaults 30
+  and 60, value label "N %")
 - **THEN** one `set_brake_pwm_min` or `set_brake_pwm_max` command carrying the value SHALL be sent
   on `change`, nothing while dragging
 - **AND** the firmware SHALL round it, validate it (min 5–100 and not above max; max min–100),
@@ -131,8 +131,9 @@ and SHALL persist before applying.
     the pads (standby) without touching them; the brake finds the pads by current and then
     follows the stick; on release it returns to standby; it retreats after 5 s at neutral or
     when the throttle returns; with no learned point the first brake has the full delay;
-  - that both PWM sliders are % duty (lightest brake at the first stick movement, full brake at
-    full stick);
+  - that both PWM sliders are % duty after pad contact (lightest brake at the first stick
+    movement, default 30 %; full brake at full stick, default 60 %), and that very low values
+    may not move the rod at all;
   - that the travel time drives the time-based fallback and the time limits;
   - that a fallback is journaled
 - **AND** every new label, hint, message and help text SHALL be present in both the English and

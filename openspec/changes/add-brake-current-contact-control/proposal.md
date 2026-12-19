@@ -96,6 +96,23 @@ a larger margin.
     by the implementer and are bench-tunable from the stage-1 recordings. The spread + 60 ms
     floor and the "report if above ≈ 40 % of the contact time" rule stay.
 
+### Owner decisions (2026-12-19)
+21. **Full-brake PWM after contact: 60 % by default** (stage 2, firmware 1.6.11). Fixed now,
+    without waiting for vehicle measurements: the owner chose "60 % одразу" over measuring on the
+    vehicle first, "100 % but short" and "limit by current". Reason: on the obstacle bench 100 %
+    into a stiff stop saturated the current sense ≈ 150 ms after contact and loads the actuator
+    beyond its rating (design R23). Only the duty after pad contact is capped; the approach to
+    contact (pre-take-up, contact search, boot probe, time-based moves) still runs at full drive.
+    `pwm_max` stays an operator setting (`pwm_min`–100). Accepted risk: braking may turn out
+    weaker than today's, which only shows on the vehicle (tasks §10.4 / §10.11).
+22. **Lightest-brake PWM after contact: 30 % by default** (was 20 %; stage 2, firmware 1.6.11).
+    Reason, measured on the bench the same afternoon (free rod, 13.7 V, design Context "Duty
+    sweep, free rod"): at 20 % duty the rod practically does not move; at 30 % it moves at
+    ≈ 16 % of the full-duty speed. With the defaults the stick now maps to **30–60 %** duty.
+    `pwm_min` stays an operator setting (5–100, not above `pwm_max`). Residual risk: 30 % may
+    still be more than a light brake needs, or may not hold the pads; force at the pads at each
+    duty was not measured (free rod only) and is checked on the vehicle (tasks §10.4).
+
 ### Still the implementer's proposal (not owner-decided)
 - **USB brake bench console** (design D23): added 2026-12-18 at the owner's request to let the
   bench be driven over USB (by Claude, without the board's WiFi). The owner asked for USB control;
@@ -225,12 +242,16 @@ The change ships in **two firmware stages**, flashed and bench-run separately.
 - **Stick deadband** 2 % (owner decision 16).
 - **Mid-stroke brake command** (design D11, the implementer's proposal).
 - **Heat cap** (owner decision 8): after 5 s above 50 % duty the PWM is capped at 50 % until the
-  stick drops below the cap or returns to neutral. Bench-tunable constants.
+  stick drops below the cap or returns to neutral. Bench-tunable constants. With the default
+  `pwm_max` 60 it only trims the top of the stick (above ≈ 68 %) from 60 % to 50 % (design D15).
 - **Retract timeout** (stage 2 only): retract current was seen but never collapsed before the
   stage-1 time bound → `BRAKE W retract_timeout`, zero `unknown`, learned contact time cleared.
 - **Settings** (NVS `"brake"`, Calibration → brake card).
-  - New `pwm_min` = PWM for the lightest brake: % duty, 5–100, default 20.
-  - New `pwm_max` = PWM for full brake: % duty, `pwm_min`–100, default 100.
+  - New `pwm_min` = PWM for the lightest brake (the duty after pad contact at the first stick
+    movement): % duty, 5–100 and not above `pwm_max`, default 30 (owner decision 22; at 20 % the
+    free rod barely moved).
+  - New `pwm_max` = PWM for full brake (the duty after pad contact at full stick): % duty,
+    `pwm_min`–100, default 60 (owner decision 21). With the defaults the stick maps to 30–60 %.
   - Both replace `hold_pwm` (0–100 on the 0–255 scale). The old key stays in NVS unread;
     `set_brake_hold_pwm` gets an explicit "removed" reply.
   - `travel_ms` stays: it drives the time-based fallback, the brake-command search limit, the

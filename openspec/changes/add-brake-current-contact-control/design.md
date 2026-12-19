@@ -120,7 +120,7 @@ first), was a `brake test` started from the USB console, and was ended by a host
 watched the stream and sent `brake abort` on a current rule (B3). 7 runs, 12 extend strokes.
 Figures below are read off the recorder CSVs; "contact" = the first sample of the rise, read on
 the raw trace. These facts are for a hard obstacle, **not** for the quad's brake.
-- **Free rod at 50 % duty** (drive 129/255, 4000 ms, one stroke). The current is visible at 50 %
+- **Free rod at 50 % duty** (drive 128/255; the recorder's 7-bit column shows 129; 4000 ms, one stroke). The current is visible at 50 %
   (unlike 30/255): raw ≈ 73 mV in the 150–250 ms baseline window (≈ 145 mV duty-normalised),
   ≈ 84 mV mean over the stroke, single samples 35–169 mV, the level wandering up to ≈ 110–130 mV
   around 1.7 s and back. The rod did **not** reach the extend limit in 4 s. The following
@@ -159,6 +159,40 @@ the raw trace. These facts are for a hard obstacle, **not** for the quad's brake
   - boot counter unchanged through the run (41), no USB loss.
 - **Inrush and second bump** as on the free rod: the extend bump at ≈ 134–164 ms appears in every
   100 % stroke and sits inside the 150–250 ms baseline window in some of them.
+- **Duty sweep, free rod** (same afternoon, same setup, no obstacle; 2 further runs, one stroke per
+  duty, plus the free 50 % stroke above). Each
+  stroke started at the retract limit and was a `brake test` at the test duty, followed by the
+  automatic full-drive retract. The distance travelled is estimated from that retract's time until
+  the current collapses to 0 at the internal limit, at the full-drive retract speed (50 mm in
+  ≈ 2.23 s ⇒ ≈ 22.4 mm/s, free-rod bench above), so the speeds are **±10 % estimates**. Readings
+  are raw mV on the extend channel after the 150 ms blanking; drive values are the firmware's
+  (the recorder's 7-bit drive column shows 50 / 76 / 129 for 51 / 77 / 128).
+
+  | Duty (drive) | Extend time | Extend reading, raw | Retract collapse | Distance | Speed (of full) |
+  |---|---|---|---|---|---|
+  | 20 % (51) | 4000 ms | ≈ 13 mV flat (single samples 7–16), no rise | none: 0 mV from the first sample | ≈ 0 | ≈ 0 |
+  | 30 % (77) | 2803 ms, host abort (false) | ≈ 8–13 mV over 0–2.5 s (many samples 0), ≈ 21 mV after 2.5 s, max 55 | 447 ms | ≈ 10 mm | ≈ 3.6 mm/s (≈ 16 %) |
+  | 40 % (102) | 4000 ms | ≈ 39–45 mV over 0–2 s → ≈ 48–53 mV over 2–4 s, max 141 | 1179 ms | ≈ 26 mm | ≈ 6.6 mm/s (≈ 30 %) |
+  | 50 % (128) | 4000 ms | ≈ 73–105 mV (stroke above) | 1528 ms | ≈ 34 mm | ≈ 8.5 mm/s (≈ 38 %) |
+
+  - 20 %: the retract drew **no current at all**, i.e. the rod had not left the internal retract
+    switch; it did not move by more than that switch's release travel (unknown, a few mm at most).
+    The host analyser's "collapse 108 ms" for this stroke is an artefact of its retract blanking,
+    not a measured collapse.
+  - 30 %: the stroke was ended at 2793 ms by the host's stall rule (2 × its 23 mV baseline for
+    300 ms) **with no obstacle**: the free level is so small that noise and a slow drift double it.
+    The D5 rule replayed on this trace did not fire (2 isolated samples above its threshold).
+  - 40 %: the D5 rule replayed on this trace **fired with no obstacle** at 2728 ms (confirmed 2752
+    ms): the level drifted from ≈ 31 mV raw in the 150–250 ms baseline window to ≈ 50 mV, with
+    single samples to ≈ 100 mV (as at 50 %, R24).
+  - Duty-normalised free level (`mV × 255 / drive`): ≈ 25–70 mV at 30 %, ≈ 95–135 mV at 40 %,
+    ≈ 145–210 mV at 50 % (500 ms window means), ≈ 305–350 mV at 100 %: the normalisation fails
+    more the lower the duty.
+  - **Interpretation** (not a measurement): the rod starts moving somewhere between 20 and 30 %
+    duty; the current is reliably visible only from about 40 %; contact cannot be searched by
+    current at reduced duty (no usable baseline below 40 %, false triggers at 40–50 %); speed vs
+    duty is far from proportional (≈ 0 / 16 / 30 / 38 / 100 % of full speed at 20 / 30 / 40 / 50 /
+    100 % duty). **Force at each duty on pressed pads is NOT measured** (free rod only).
 - **Not measured:** a hydraulic brake with pads (softer than the rigid stop; the real curve should
   lie between the "creeping" and the "rigid" cases), other supply voltages, the obstacle distance
   (by eye only), the quad's In5 state and IS resistor marking. Few strokes; the hand-held runs are
@@ -173,9 +207,14 @@ details at D5, D9, D13, D22 and R22–R24):
   spread; the standby margin covers it many times over. Supply voltage stays the dominant error
   (R19).
 - 100 % duty into a stiff stop saturates the sense in ≈ 150 ms and loads the actuator past its
-  rating; force cannot be dosed by current at full duty (D13, R23).
+  rating; force cannot be dosed by current at full duty (D13, R23). Owner decision 21
+  (2026-12-19): the duty after contact is capped at `pwm_max`, default 60 %; the approach to
+  contact stays at full drive.
 - Rod speed is not proportional to duty, so timed moves at reduced duty cannot be scaled linearly
   (D22, R22).
+- The free rod does not move at 20 % duty and the current is reliably visible only from ≈ 40 %
+  (duty sweep; R21, R24). Owner decision 22 (2026-12-19): `pwm_min` default 30 %, so the stick
+  maps to 30–60 % after contact (D13).
 - The host loop over USB stopped the motor 57–93 ms after contact; an on-board rule at 10–23 ms
   sampling should do at least as well.
 
@@ -395,6 +434,9 @@ duty-normalised samples in 150–250 ms, ratio 1.4 **and** +100 mV, 3 consecutiv
   ≈ 110–145 mV later in the stroke (× 1.5–2), past both 1.4 × and +100 mV normalised. At reduced
   duty a baseline taken at the start of the stroke does not hold; any future search below full
   drive would need a different baseline (sliding, or re-taken) and was not designed for (R24).
+  The duty sweep (Context) adds: on the free rod the rule fired falsely at 40 % too (2728 ms), did
+  not fire at 30 % only because the reading stayed within ≈ 0–55 mV raw, and had nothing to see at
+  20 %; below ≈ 40 % there is no usable baseline at all (R21).
 - `BRAKE_IS_BLANK_MS` 150: the extend bump at ≈ 134–164 ms appeared in every 100 % stroke and fell
   inside the baseline window in some; it raised the baseline by a few % and did not disturb the
   detection. The 170–200 ms suggestion of the free-rod notes stands.
@@ -652,13 +694,42 @@ RETREAT is not. Time-based gap closing and the band table of the earlier draft a
 
   | Key | Meaning | Range | Default |
   |---|---|---|---|
-  | `pwm_min` | lightest brake | 5–100 | 20 |
-  | `pwm_max` | full brake | `pwm_min`–100 | 100 |
+  | `pwm_min` | lightest brake | 5–100, ≤ `pwm_max` | 30 |
+  | `pwm_max` | full brake | `pwm_min`–100 | 60 |
 
 - Both are % of duty, so the web label says "% ШІМ" / "% duty". The 0–255 scale never appears in
-  the UI.
-- 20 % is a guess: above today's 12 % hold, low enough for a light brake. Bench task 10.4 tunes
-  it.
+  the UI. (Not to be confused with 1.6.10's `hold_pwm` 30, which is on the 0–255 scale, ≈ 12 %.)
+- **`pwm_min` default 30 % (owner decision 22, 2026-12-19; was 20 %, a guess).** Reason: the
+  duty sweep on the free rod (Context) — at 20 % the rod practically did not move (the following
+  retract drew no current), at 30 % it moved at ≈ 3.6 mm/s (≈ 16 % of full speed). 30 % is
+  driven as `round(30 × 255 / 100)` = 77 (the firmware's test stroke drove 77 for 30 %).
+- With both defaults the stick maps 5–100 % to **30–60 %** duty, ≈ 0.32 % duty per stick %
+  (`30 / 95`); B = 50 % gives ≈ 44 %.
+- **Residual risk of `pwm_min` 30:** it may still be more than a light brake needs (a jolt at
+  the first stick movement), or it may not hold the pads against the hydraulics at all; force at
+  the pads at any duty is unmeasured (free rod only). Checked on the vehicle in §10.4 / §10.11;
+  tune from the card.
+- **Ranges and steps unchanged and coherent:** `pwm_min` 5–100, `pwm_max` `pwm_min`–100, both
+  sliders 5–100 in steps of 5, and min ≤ max is checked in the firmware and on the page; the
+  defaults 30 / 60 are multiples of 5 with min < max. The lower end of 5 % is kept although the
+  sweep shows ≤ 20 % does not move the free rod: such values are allowed but useless, and the
+  help text says so (tasks 6.2). Raising the lower bound is not part of decision 22.
+- **`pwm_max` default 60 % (owner decision 21, 2026-12-19).** Fixed now, without waiting for
+  vehicle measurements; the owner chose it over "measure on the vehicle first", "100 % but short"
+  and "limit by current". Reason: the obstacle-bench note below (R23). It stays a persisted
+  setting with the range `pwm_min`–100, unchanged: 100 remains reachable from the card if the
+  vehicle check (§10.4 / §10.11) shows the brake is too weak. With the defaults the stick maps
+  5–100 % to 30–60 % duty (`pwm_min` 30, decision 22, above).
+- **Only the duty after contact is capped.** `pwm_max` enters only PWM(B), i.e. APPLY and the
+  TIMEBASED hold. Every move to contact keeps full drive (+255): the search from the zero point,
+  from standby and mid-stroke (D5, D10, D11), the timed pre-take-up (D9), the boot probe (D8) and
+  the TIMEBASED moves to position (D14). The bench test stroke (D20) bypasses the brake control
+  and is not limited by `pwm_max` either.
+- **Accepted risk** (stated to the owner): braking may turn out weaker than today's, and this
+  would only show on the vehicle (§10.4, §10.7, §10.11). For comparison, today (1.6.10) a full
+  stick drives +255 until the time estimate reaches 100 % (so the pads see full drive for the rest
+  of the travel time after contact) and then holds at 30/255 (12 %); stage 2 gives 60 % at most
+  after contact, but for as long as the stick is held.
 - `travel_ms` (1000–3000, default 1500) stays. It is used by the fallback estimate, the search
   limit, the probe limit, `C`'s upper bound and the retract limit (2 ×).
 - `hold_pwm`: the key stays in NVS, unread, and is not migrated.
@@ -672,20 +743,21 @@ RETREAT is not. Time-based gap closing and the band table of the earlier draft a
 level ≈ 150 ms after contact; the ADC was then pinned and the motor current was past the
 actuator's rated ≈ 2.8 A at 800 N (≈ 3 V is ≈ 6.5 A at nominal gain, D2). Two consequences:
 - **The duty must come down at contact.** The design does this only through the stick: TAKEUP
-  ends at contact and APPLY drives PWM(B) at once. With `pwm_max` 100 (default) a full stick keeps
-  100 % into the pads until the heat cap, 5 s later (D15). The brake's hydraulics are softer than
-  the rigid stop, so the real curve should lie between the bench's "creeping" and "rigid" cases,
-  but a full stick is a stall-level load for up to 5 s. Flagged for the owner with §4.9 / §10.4
-  / §10.7 (the `pwm_max` default and the heat-cap time); no number changed here (R23).
+  ends at contact and APPLY drives PWM(B) at once. With `pwm_max` 100 (the earlier default) a full
+  stick kept 100 % into the pads until the heat cap, 5 s later (D15). The brake's hydraulics are
+  softer than the rigid stop, so the real curve should lie between the bench's "creeping" and
+  "rigid" cases, but a full stick was a stall-level load for up to 5 s. **Resolved by owner
+  decision 21 (2026-12-19): `pwm_max` default 60 %** (above); the heat-cap time is unchanged (R23).
 - **Force cannot be dosed by current at full duty**: the sense saturates within ≈ 150 ms on a
   stiff stop. The design does not dose by current (PWM(B) is open loop) and does not plan to; the
   current is used only for contact and zero detection.
 
-**Duty vs speed.** At 50 % duty the free rod ran at ≈ 38–39 % of the full-duty speed (Context).
-PWM(B) sets force at the pads, not a speed, so the law itself does not rely on timing; but
-`pwm_min` 20 may move the rod much less than 20 % of full speed, and 50 % duty delivered a
-duty-normalised current of only ≈ 0.5 × the full-duty level. §10.4 tunes `pwm_min` on the vehicle
-(R22).
+**Duty vs speed.** On the free rod the speed was ≈ 0 / 16 / 30 / 38 % of the full-duty speed at
+20 / 30 / 40 / 50 % duty (duty sweep, Context; ±10 %). PWM(B) sets force at the pads, not a
+speed, so the law itself does not rely on timing; but the earlier default `pwm_min` 20 did not
+move the free rod at all, which is why decision 22 raised it to 30. The duty-normalised current
+falls with the duty (≈ 0.5 × the full-duty level at 50 %, less below), so the APPLY current
+cannot be compared across duties. §10.4 tunes `pwm_min` on the vehicle (R22).
 
 ### D14 — Fallback (owner decision 7)
 **Triggers** (`brake_fb` reason; the boot probe never triggers one, D8):
@@ -728,6 +800,11 @@ bench-tunable).
 - The cap holds until B maps to ≤ 50 % or returns to 0, and the timer then restarts.
 - Journal: `BRAKE I heat_cap pwm=<before> ms=<held>`.
 - On a steep slope 50 % might not hold the vehicle; bench task 10.7 checks this (R6).
+- **With `pwm_max` 60 (decision 21, D13) the cap now acts on a narrow band only.** With
+  `pwm_min` 30 (decision 22) PWM(B) exceeds 50 % only for B above ≈ 68 % (`5 + 95 × 20 / 30`),
+  and the cap then lowers 51–60 % to 50 %, at most 10 points. It still matters if the owner raises `pwm_max` from the card. Not redesigned;
+  noted for §4.9 / §10.7: whether 50 % / 5 s is still wanted next to a 60 % ceiling, or should
+  move (e.g. a lower cap) once the vehicle temperatures are known.
 
 **Retract time bound** (owner decision 9, **stage 1**, firmware 1.6.10), redesigned for a quad
 without a working In5. Every retraction toward target 0 ends at the latest
@@ -952,6 +1029,18 @@ were not done.
 move at all under hydraulic load. Before Q8 is put to the owner, the 40 % retract cycles of §4.7
 must also time the slow section; the cost figure above is not trusted (R22).
 
+**Duty sweep (2026-12-19, Context): what it means for the 40 % slow finish.** On the free rod,
+extending, 40 % ran at ≈ 6.6 mm/s, ≈ 30 % of full speed (±10 %). The 200 ms window (≈ 4.5 mm at
+full speed) would then take ≈ 0.6–0.75 s, so the retreat ends ≈ 0.4–0.55 s later, not ≈ 0.3 s;
+this is free-rod extend data, the retract direction and the hydraulic push-back were not
+measured. Two further flags: (1) at 40 % the free current is only ≈ 40–50 mV raw with single
+samples down to ≈ 15 mV, so a "below 30 % of the reference" collapse test sits close to the noise
+floor (a false zero is possible; the zero is still exactly 0 mV at the switch, which may be the
+better test); (2) 40 % is just above the region where the current stops being visible and only
+≈ 10 points above where the rod stops moving at all (between 20 and 30 %), so a lower slow duty
+is not an option and a weaker supply could stall the rod short of the switch. If D22 is kept, its
+duty should not go below 40 %, and §4.7 must time and record the slow section.
+
 ### D23 — USB brake bench console (stage 1; added 2026-12-18 at the owner's request)
 **Why.** The owner wants the stage-1 bench work (stroke recordings, test strokes, repeat cycles,
 tasks 4.2–4.7) driven by Claude, not by hand. The web page is reachable only over the board's own
@@ -1101,23 +1190,37 @@ Neither command changes the journal (no flash-write switch, no clear).
   planned, so detection is not affected, but the APPLY current cannot be watched at light brake.
   Obstacle bench 2026-12-19: at 50 % the current is visible (≈ 70–130 mV raw on a free rod), but
   `mV × 255 / |drive|` gave ≈ 0.5 × the full-duty level, so the normalisation does not hold
-  between 100 and 50 % on this rig.
+  between 100 and 50 % on this rig. Duty sweep (Context): ≈ 13 mV flat at 20 % (no movement),
+  ≈ 8–21 mV with many 0 mV samples at 30 %, ≈ 40–50 mV at 40 %: the current is **reliably
+  visible only from ≈ 40 %**. With `pwm_min` 30 (decision 22) a light brake in APPLY runs in the
+  region where the current says next to nothing; nothing in the design depends on it.
 - **R22 — Rod speed is not proportional to duty** (obstacle bench 2026-12-19). At 50 % duty the free
   rod ran at ≈ 38–39 % of the full-duty speed. Any timed move at reduced duty cannot be scaled
   linearly from the full-duty time. In this design every timed move (pre-take-up `S`, RELAX
   margin(C), TIMEBASED moves, the search and retract limits) runs at full drive, so it is not
   affected; what relies on reduced-duty timing is the proposed slow finish of D22 (its ≈ 0.3 s cost
   and its `BRAKE_RETREAT_SLOW_MS` window). PWM(B) in APPLY sets force, not travel, but low
-  `pwm_min` values may barely move the rod (D13 note).
+  `pwm_min` values may barely move the rod (D13 note). Duty sweep (Context, free rod, ±10 %):
+  ≈ 0 / 16 / 30 / 38 % of full speed at 20 / 30 / 40 / 50 % duty; the rod starts moving between
+  20 and 30 %, hence `pwm_min` 30 (decision 22); D22's slow section at 40 % would take ≈ 0.6–0.75 s
+  instead of the assumed 0.5 s (D22 note).
 - **R23 — Full duty into a stiff stop** (obstacle bench 2026-12-19). On a rigid stop at 100 % the
   current sense saturated ≈ 150 ms after contact, at a load past the actuator's rating. APPLY at
-  full stick with `pwm_max` 100 holds 100 % until the 5 s heat cap (D13 note, D15). The hydraulic
-  brake is softer than the rigid stop, so the vehicle load is unknown until §4.2 / §10.7; the
-  `pwm_max` default and the heat-cap time go to the owner with §4.9.
+  full stick with `pwm_max` 100 would hold 100 % until the 5 s heat cap (D13 note, D15). The
+  hydraulic brake is softer than the rigid stop, so the vehicle load is unknown until §4.2 / §10.7.
+  **Addressed by owner decision 21 (2026-12-19):** `pwm_max` defaults to 60 %, so the duty after
+  contact never exceeds 60 % unless the operator raises it; the approach to contact stays at full
+  drive. **Residual risk:** braking may be weaker than today's (1.6.10), which only the vehicle
+  can show; checked in §10.4 / §10.11 (stopping distance) and §10.7 (slope hold). Whether 60 %
+  into the pads stays within the actuator's rating is also unmeasured (§4.2 / §10.7).
 - **R24 — Baseline drift at reduced duty** (obstacle bench 2026-12-19). At 50 % the free level
   drifted × 1.5–2 within one stroke, and the D5 rule replayed on the free-rod 50 % trace fired with
   no obstacle at 1714 ms. All planned searches run at +255, where no false trigger was seen; a
-  search at reduced duty would need a different baseline scheme (not designed).
+  search at reduced duty would need a different baseline scheme (not designed). Duty sweep
+  (Context): the D5 rule also fired with no obstacle at 40 % (2728 ms); at 30 % the host's
+  2 × stall rule aborted a free stroke at 2793 ms because a ≈ 23 mV baseline is doubled by noise
+  and drift alone. Contact cannot be searched by current at reduced duty; every search stays at
+  full drive (D5, D10).
 
 ## Bench notes (stage 1, 2026-12-18 / 19)
 - **B1 — USB link loss with the Mac on its mains charger.** Twice the board's USB serial / JTAG
@@ -1175,3 +1278,11 @@ Answered by the owner on 2026-12-18 and recorded as decisions:
 - Q7 probe gate: option (a).
 - In5 / zero point (2026-12-18): In5 is broken; the zero is found by the retract current; the
   overrun is covered by the margin.
+
+Answered by the owner on 2026-12-19:
+- `pwm_max` default (raised by the obstacle bench, R23): 60 % at once, without measuring on the
+  vehicle first (options declined: measure first, 100 % but short, limit by current). Decision 21,
+  D13; the weaker-braking risk is accepted and checked in §10.4 / §10.7 / §10.11.
+- `pwm_min` default (raised by the duty sweep, Context): 30 % instead of 20 %, because at 20 % the
+  free rod practically does not move. Decision 22, D13; the stick maps to 30–60 % by default; the
+  risk that 30 % is too strong for a light brake or does not hold the pads is checked in §10.4.
