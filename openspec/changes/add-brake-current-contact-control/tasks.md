@@ -210,6 +210,11 @@
     → 0 recorded: inrush (0.8–2.0 V), flat free-travel plateau (≈ 310–460 mV), the hold at 30/255
     reads 0 mV throughout, the retract on CH1 collapses to 0 mV at the internal limit. Missing:
     the rise at pad contact (no pads on the bench).
+  - Bench 2026-12-19 afternoon (obstacle instead of pads, same bench; design Context "Obstacle
+    bench"): a clear rise at contact with a hard obstacle — rigid stop at 100 %: free ≈ 305–320 mV
+    → peaks 1673–2392 mV (× 5–9 within 50–150 ms), saturating ≈ 150 ms after contact when not
+    aborted; hand-held obstacle at 50 %: × ≈ 2.3–3.7. Missing: the rise at the real pads on the
+    quad (hydraulic, softer than the rigid stop), the hold and the retract after a loaded apply.
 - [ ] 4.3 Test strokes at 100 %, 50 % and 25 % duty, plus one held into stall for ≤ 2 s. From the
   CSVs fix (write the numbers into design D5 / D9 / D15):
   - blanking time;
@@ -226,11 +231,26 @@
     suggested); free baseline 228–460 mV, noise std ≈ 42–50 mV; no saturation (peak 2024 mV).
     Missing: 50 % / 25 % strokes, the stall, any contact rise, `C`, the piston step, normalisation
     across duties (at 30/255 the reading is 0 mV).
+  - Bench 2026-12-19 afternoon (obstacle, design Context "Obstacle bench", D5 notes): 1 free 50 %
+    stroke, 2 hand-held-obstacle 50 % strokes, 9 clamped-obstacle 100 % strokes. Measured:
+    - 50 % current visible (raw ≈ 70–130 mV free), rod speed ≈ 38–39 % of full at 50 % duty (not
+      proportional, R22);
+    - normalisation across 100 / 50 %: does **not** hold here (normalised 50 % level ≈ 0.5 × the
+      100 % level);
+    - contact rise on a rigid stop at 100 %: × 5–9 within 50–150 ms; the D5 rule (1.4 / +100 mV /
+      3) replayed: every contact confirmed 20–47 ms after the first raised sample, no false
+      trigger at 100 %; on the free 50 % stroke it fired falsely (baseline drift, R24);
+    - stall: a rigid stop at 100 % reaches saturation (≥ 3000 mV) ≈ 150 ms after contact (one
+      stroke, aborted at once; no 2 s stall was run, and should not be with this result);
+    - blanking: the extend bump at ≈ 134–164 ms seen again, harmless to detection.
+    Still missing: everything on the real pads (`C`, rise at pads, piston step, R3), 25 % strokes,
+    other supply voltages. No placeholder changed.
 - [ ] 4.3a Restart blanking: from the slider, stop the rod a few mm short of the pads (by eye /
   feeler), then a 100 % test stroke. Read the start-up inrush length → `BRAKE_IS_RESTART_BLANK_MS`.
   Check that contact is still confirmed within margin + 70 ms.
   - Not done (needs the pads). The free-rod inrush from an end limit settles in ≈ 40–80 ms, so
     the 40 ms placeholder may be short.
+  - Obstacle bench 2026-12-19: not done either (every stroke started at the retract limit).
 - [ ] 4.4 Repeat 4.2 cold and after ten strokes (warm), and at the lowest and highest battery
   voltage available.
   - The relative rise must stay clear in all cases, or Q2 applies.
@@ -240,6 +260,9 @@
     extend first-5 mean 2300.8 ms vs last-5 2243.2 ms) and two supplies (≈ 12 V on 2026-12-18,
     13.7 V on 2026-12-19: travel time ≈ 17 % longer at the lower one, design R19). Missing: the
     relative rise at contact and the spread of `C` (no pads), the quad's real battery range.
+  - Bench 2026-12-19 afternoon (obstacle): a relative rise at a hard obstacle at one voltage
+    (13.7 V), warm actuator only. Missing: the rise at the pads, cold vs warm and low / high
+    battery with the pads.
 - [ ] 4.6 Retract into the internal limit: record ≥ 5 retractions from mid-stroke and from full
   apply (slider release and −100 % test strokes of 2–3 s). From the CSVs fix (design D21):
   - retract blanking (`BRAKE_RETRACT_BLANK_MS`);
@@ -269,13 +292,25 @@
     mean 2241.8 ms, std 8.4, spread 29 ms (≈ 0.65 mm); retract mean 2229.8 ms, std 6.9, spread
     26 ms; 3 cycles at ≈ 12 V: 2670–2772 ms. Missing: the contact time to the pads, the low / high
     battery spread on the quad, the caliper measurement of the coast, the 40 % retract cycles.
+  - Bench 2026-12-19 afternoon (obstacle, design D9 note): 5 strokes from the retract limit to a
+    rigidly clamped obstacle at 100 %, 13.7 V: contact (first sample > 600 mV) 563 / 580 / 573 /
+    590 / 583 ms, spread 27 ms ≈ 0.6 mm, std ≈ 10 ms ≈ 0.2 mm; D5 contact time 559–583 ms (spread
+    24 ms). Missing: ≥ 20 cycles to the real pads, cold / warm and low / high battery, the
+    caliper coast, the 40 % retract cycles — and they must now also time the slow section, since
+    speed is not proportional to duty (D22 note, R22).
 - [ ] 4.8 Margin sizing from 4.7: `BRAKE_STANDBY_MARGIN_MS` ≥ spread + 60 ms (design D9). If the
   needed margin exceeds ≈ 40 % of `C`, report to the owner before stage 2.
   - Not possible yet (no `C`). Free-rod data: the end-point spread at one voltage is ≈ 29 ms, but
     the ≈ 15 % speed change between engine-off and running bus voltage dominates (design D9 /
     R19); the 25 % term is what covers it.
+  - Obstacle bench 2026-12-19: contact spread at one voltage 27 ms (rigid stop), so spread + 60 ms
+    ≈ 90 ms, far inside the 250 ms floor; still not a `C` to the pads, and voltage still dominates.
 - [ ] 4.9 Owner review of the figures (4.3–4.8, Q2, Q8); update design D5 / D9 / D21 and the stage-2
   constants before §5 starts.
+  - Items for the owner from the obstacle bench (2026-12-19, design D13 note, R22–R24): full stick
+    with `pwm_max` 100 keeps 100 % into the pads until the 5 s heat cap, while 100 % into a rigid
+    stop saturated the sense in ≈ 150 ms (the `pwm_max` default / heat-cap time); D22's cost
+    figure assumes speed ∝ duty, which the data contradicts.
 
 ## Stage 2 — contact control (firmware 1.6.11; only after §4.9)
 

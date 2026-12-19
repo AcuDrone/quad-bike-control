@@ -112,6 +112,73 @@ sense chain on this board, **not** to the quad's brake.
   and its spread, the contact-to-standby margin, force, the quad's In5 state and the IS resistor
   marking on the quad's IBT-2.
 
+**Obstacle bench, stage 1 (measured 2026-12-19, afternoon, firmware 1.6.10 over the USB console
+D23).** Setup as the free-rod bench above: bare Control_v0 on the Mac's USB (Mac on battery, B1),
+IBT-2 on the bench supply at 13.7 V, TGA-50. An obstacle in front of the rod, placed **by eye**
+≈ 15–20 mm from the retracted rod tip. Every stroke started at the retract limit (pre-retract
+first), was a `brake test` started from the USB console, and was ended by a host script that
+watched the stream and sent `brake abort` on a current rule (B3). 7 runs, 12 extend strokes.
+Figures below are read off the recorder CSVs; "contact" = the first sample of the rise, read on
+the raw trace. These facts are for a hard obstacle, **not** for the quad's brake.
+- **Free rod at 50 % duty** (drive 129/255, 4000 ms, one stroke). The current is visible at 50 %
+  (unlike 30/255): raw ≈ 73 mV in the 150–250 ms baseline window (≈ 145 mV duty-normalised),
+  ≈ 84 mV mean over the stroke, single samples 35–169 mV, the level wandering up to ≈ 110–130 mV
+  around 1.7 s and back. The rod did **not** reach the extend limit in 4 s. The following
+  full-drive retract collapsed after **1528 ms** ⇒ ≈ 34 mm travelled at ≈ 22.4 mm/s ⇒ ≈ 8.4–8.6
+  mm/s at 50 % duty, i.e. **≈ 38–39 % of the full-duty speed**: rod speed is not proportional to
+  duty.
+- **Duty normalisation across 100 / 50 %.** Duty-normalised free level ≈ 140–170 mV at 50 % against
+  ≈ 305–350 mV at 100 % (same actuator, same day): `mV × 255 / |drive|` does **not** equalise the
+  two duties here (≈ 0.5 ×). Few strokes, body not fixed in the 50 % runs.
+- **Hand-held (yielding) obstacle, 50 %, 2 strokes** (actuator body not fixed; qualitative only):
+  - stroke 1: raw ≈ 105 mV before contact → peak 244 mV (× ≈ 2.3, ≈ +140 mV) ≈ 55 ms after the
+    first raised sample (1642 ms), then ≈ 165–235 mV;
+  - stroke 2: raw ≈ 69 mV before contact → ≈ 250 mV within ≈ 60 ms of the first raised sample
+    (1541 ms), then 200–290 mV, max 290 (× ≈ 3.7, ≈ +185 mV);
+  - host abort ≈ 0.31–0.32 s after contact.
+- **Clamped obstacle, 100 %, actuator body not firmly fixed (3 strokes; it crept ≈ 1 mm per hit,
+  owner's observation).** Free level ≈ 340–350 mV (third stroke ≈ 430–470 mV, probably the body
+  skewed). Contact (first raised sample) at ≈ 809 / 872 / 894 ms, moving later with each hit: the
+  body creeping, not the actuator. The reading rose to 2150 / 2346 / 2583 mV over ≈ 270–420 ms;
+  strokes 1 and 3 were still rising at the abort, stroke 2 peaked at 2346 mV and fell to ≈ 1450 mV
+  before it (the body giving way). No saturation.
+- **Actuator firmly fixed, rigid stop, 100 %, 1 stroke.** Free ≈ 340 mV; first raised sample
+  597 ms, first sample above the D5 threshold 607 ms. Means of 50 ms bins from 607 ms: **949 →
+  2033 → 2740 → 3123 mV**. The reading reached 2987 mV at 737 ms and the firmware saturation level
+  (`BRAKE_IS_SAT_MV` 3000; 3123 mV = the ADC ceiling) at **757 ms, ≈ 150 ms after contact**. The
+  script stopped on its saturation rule; the motor pushed ≈ 0.18 s after contact.
+- **Same rigid fixing, 100 %, 5 strokes, host abort after 50 ms above its threshold:**
+  - first raised sample 563 / 580 / 559 / 572 / 564 ms; first sample above 600 mV 563 / 580 / 573 /
+    590 / 583 ms ⇒ spread 27 ms ≈ 0.6 mm, std ≈ 10 ms ≈ 0.2 mm (first-raised: spread 21 ms),
+    limited by the 10–23 ms sample spacing; at 22.4 mm/s ≈ 12–13 mm of travel, so the by-eye
+    15–20 mm was generous;
+  - free-travel level (250 ms to contact, per-stroke means) 305–320 mV, single samples 235–379 mV;
+  - peaks 1673–2392 mV, no saturation;
+  - the extend drive was still on 57–93 ms after the first sample above 600 mV (last driven
+    sample; the stop came within one more sample);
+  - boot counter unchanged through the run (41), no USB loss.
+- **Inrush and second bump** as on the free rod: the extend bump at ≈ 134–164 ms appears in every
+  100 % stroke and sits inside the 150–250 ms baseline window in some of them.
+- **Not measured:** a hydraulic brake with pads (softer than the rigid stop; the real curve should
+  lie between the "creeping" and the "rigid" cases), other supply voltages, the obstacle distance
+  (by eye only), the quad's In5 state and IS resistor marking. Few strokes; the hand-held runs are
+  qualitative.
+
+**What the obstacle bench suggests for stage 2** (interpretation, not a measurement on the brake;
+details at D5, D9, D13, D22 and R22–R24):
+- Contact is unmistakable in the current at 100 % on a stiff stop (× 5–9 within 50–150 ms), and
+  the D5 rule replayed on the traces confirms every contact 20–47 ms after the first raised sample
+  (D5 notes).
+- Contact repeatability ≈ 0.6 mm at one supply voltage, the same order as the free-rod end-point
+  spread; the standby margin covers it many times over. Supply voltage stays the dominant error
+  (R19).
+- 100 % duty into a stiff stop saturates the sense in ≈ 150 ms and loads the actuator past its
+  rating; force cannot be dosed by current at full duty (D13, R23).
+- Rod speed is not proportional to duty, so timed moves at reduced duty cannot be scaled linearly
+  (D22, R22).
+- The host loop over USB stopped the motor 57–93 ms after contact; an on-board rule at 10–23 ms
+  sampling should do at least as well.
+
 ## Goals / Non-Goals
 - Goals:
   - remove most of the ≈ 1 s free-travel delay **without ever touching the pads on throttle
@@ -296,6 +363,46 @@ changed; pad contact was not available.
 - `BRAKE_IS_RESTART_BLANK_MS` 40: a start from the end limit needs ≈ 40–80 ms for the inrush; a
   mid-stroke restart (no diode section) was not recorded. 40 ms may be short; §4.3a decides.
 - Detection timing: with samples 10–23 ms apart, the 3-sample confirm takes 30–70 ms, not 30 ms.
+
+**What the obstacle bench (2026-12-19, afternoon, Context) says.** No number is changed; a rigid
+stop is not a brake. The mode-A rule exactly as written (150 ms blanking, baseline = mean of the
+duty-normalised samples in 150–250 ms, ratio 1.4 **and** +100 mV, 3 consecutive samples, contact
+= the first of the three) was replayed on every extend trace:
+
+| Run | Stroke | First raised sample (ms) | D5 contact, first of 3 (ms) | D5 confirmed (ms) | Confirm after first raised |
+|---|---|---|---|---|---|
+| rigid, 100 % | 1 | 563 | 563 | 588 | 25 ms |
+| rigid, 100 % | 2 | 580 | 580 | 600 | 20 ms |
+| rigid, 100 % | 3 | 559 | 559 | 583 | 24 ms |
+| rigid, 100 % | 4 | 572 | 572 | 603 | 31 ms |
+| rigid, 100 % | 5 | 564 | 583 | 605 | 41 ms |
+| firmly fixed, 100 % (saturating) | 1 | 597 | 607 | 637 | 40 ms |
+| body creeping, 100 % | 1 | 809 | 809 | 829 | 20 ms |
+| body creeping, 100 % | 2 | 872 | 892 | 919 | 47 ms |
+| body creeping, 100 % | 3 | 894 | 894 | 921 | 27 ms |
+| hand-held, 50 % | 1 | 1642 | 1642 | 1662 | 20 ms |
+| hand-held, 50 % | 2 | 1541 | 1541 | 1564 | 23 ms |
+| free rod, 50 % | — | (no obstacle) | **1714 (false)** | 1744 | — |
+
+- At 100 % every contact was detected, 20–47 ms after the first raised sample; the D5 contact
+  time is the first raised sample or one sample (≤ 20 ms ≈ 0.4 mm) after it. No false trigger in
+  the free-travel part of any 100 % stroke. The D5 contact times of the 5 rigid strokes spread by
+  24 ms (559–583).
+- At 100 % the rise is far beyond the thresholds (× 5–9 within 50–150 ms on a stiff stop; the
+  threshold was 456–526 mV normalised), so ratio 1.4 / +100 mV / 3 samples is not marginal there.
+- At 50 % (not a planned search duty, D10) both contacts were detected, but the rule **also fired on
+  the free rod** at 1714 ms: the free level drifted from ≈ 73 mV raw in the baseline window to
+  ≈ 110–145 mV later in the stroke (× 1.5–2), past both 1.4 × and +100 mV normalised. At reduced
+  duty a baseline taken at the start of the stroke does not hold; any future search below full
+  drive would need a different baseline (sliding, or re-taken) and was not designed for (R24).
+- `BRAKE_IS_BLANK_MS` 150: the extend bump at ≈ 134–164 ms appeared in every 100 % stroke and fell
+  inside the baseline window in some; it raised the baseline by a few % and did not disturb the
+  detection. The 170–200 ms suggestion of the free-rod notes stands.
+- `BRAKE_IS_MIN_BASE_MV` 60: the lowest normalised baseline was 145 mV (50 %); at 100 % 325–376 mV.
+- `BRAKE_IS_SAT_MV` 3000: reached ≈ 150 ms after contact on the rigid stop at 100 % (D13 note, R23);
+  a mode-A search confirms long before that.
+- Duty normalisation: does not equalise 100 / 50 % on this rig (Context); detection at full drive
+  does not depend on it.
 
 ### D6 — State machine (stage 2)
 Inputs, sampled every loop: the brake command `B` (% after `applyBrake()`, 0 below 5 %), the
@@ -496,6 +603,13 @@ There is no gear condition and no web button.
     (§4.7) is not measured, so the 250 ms floor and the 25 % stay as they are.
   - Possible later improvement (not in this change): scale the timed pre-take-up `S` by the
     measured supply voltage, if the quad measures the motor supply (not checked).
+- **Obstacle bench (2026-12-19, afternoon, Context).** Contact with a rigid stop, from the retract
+  limit at 100 % and 13.7 V, repeated within 27 ms (≈ 0.6 mm; std ≈ 10 ms ≈ 0.2 mm) over 5 strokes,
+  21–24 ms by the first raised sample or the D5 contact time. This is the spread of a `C`-like
+  time at one voltage, the same order as the free-rod end-point spread (29 ms), and well inside
+  the 250 ms floor; the "spread + 60 ms" rule would ask for ≈ 90 ms. Supply voltage (≈ 15 % between
+  engine off and running, R19) remains the term that sizes the margin. Not changed: 5 strokes, a
+  rigid stop instead of pads, one voltage.
 
 ### D10 — Slow approach: struck by the owner (2026-12-18)
 The draft proposed dropping to 50 % duty just before the learned contact on long take-ups. The
@@ -552,6 +666,26 @@ RETREAT is not. Time-based gap closing and the band table of the earlier draft a
   PWM min / max".
 - No free-travel setting, and no other new web settings. The margin, the probe gate and every
   detection number are compile-time constants.
+
+**Obstacle bench (2026-12-19, afternoon, Context): what happens after contact.** On a rigid stop at
+100 % duty the reading went 949 → 2033 → 2740 → 3123 mV in 50 ms bins and reached the saturation
+level ≈ 150 ms after contact; the ADC was then pinned and the motor current was past the
+actuator's rated ≈ 2.8 A at 800 N (≈ 3 V is ≈ 6.5 A at nominal gain, D2). Two consequences:
+- **The duty must come down at contact.** The design does this only through the stick: TAKEUP
+  ends at contact and APPLY drives PWM(B) at once. With `pwm_max` 100 (default) a full stick keeps
+  100 % into the pads until the heat cap, 5 s later (D15). The brake's hydraulics are softer than
+  the rigid stop, so the real curve should lie between the bench's "creeping" and "rigid" cases,
+  but a full stick is a stall-level load for up to 5 s. Flagged for the owner with §4.9 / §10.4
+  / §10.7 (the `pwm_max` default and the heat-cap time); no number changed here (R23).
+- **Force cannot be dosed by current at full duty**: the sense saturates within ≈ 150 ms on a
+  stiff stop. The design does not dose by current (PWM(B) is open loop) and does not plan to; the
+  current is used only for contact and zero detection.
+
+**Duty vs speed.** At 50 % duty the free rod ran at ≈ 38–39 % of the full-duty speed (Context).
+PWM(B) sets force at the pads, not a speed, so the law itself does not rely on timing; but
+`pwm_min` 20 may move the rod much less than 20 % of full speed, and 50 % duty delivered a
+duty-normalised current of only ≈ 0.5 × the full-duty level. §10.4 tunes `pwm_min` on the vehicle
+(R22).
 
 ### D14 — Fallback (owner decision 7)
 **Triggers** (`brake_fb` reason; the boot probe never triggers one, D8):
@@ -811,6 +945,13 @@ estimate hits the switch at full speed, which is no worse than without the propo
 spread at full retract duty and one voltage was already only ≈ 0.65 mm (26–29 ms); the 40 % runs
 were not done.
 
+**Obstacle bench (2026-12-19, afternoon): the slow finish relies on timing at reduced duty.** The
+"≈ 0.3 s later" above assumes the rod speed scales with duty (200 ms of full-speed travel taking
+500 ms at 40 %). At 50 % duty the free rod ran at ≈ 38–39 % of full speed (extend, Context), so at
+40 % it is likely much slower than 40 %, and the slow part could take ≈ 0.5–1 s or more, or not
+move at all under hydraulic load. Before Q8 is put to the owner, the 40 % retract cycles of §4.7
+must also time the slow section; the cost figure above is not trusted (R22).
+
 ### D23 — USB brake bench console (stage 1; added 2026-12-18 at the owner's request)
 **Why.** The owner wants the stage-1 bench work (stroke recordings, test strokes, repeat cycles,
 tasks 4.2–4.7) driven by Claude, not by hand. The web page is reachable only over the board's own
@@ -880,7 +1021,9 @@ Neither command changes the journal (no flash-write switch, no clear).
 
 ## Risks / Trade-offs
 - **R1 — IS accuracy is poor at these currents.** The design relies only on a relative rise,
-  **unverified on this vehicle until stage 1** (Q2).
+  **unverified on this vehicle until stage 1** (Q2). Obstacle bench 2026-12-19: on a rigid stop at
+  100 % the relative rise was × 5–9 within 50–150 ms and the D5 rule caught every contact; on the
+  brake with pads it is still unmeasured.
 - **R2 — The timed standby drifts, and nothing watches it.**
   - The pre-take-up is open loop; rod speed varies with battery voltage (≈ ±10 %), load and
     temperature.
@@ -956,6 +1099,25 @@ Neither command changes the journal (no flash-write switch, no clear).
 - **R21 — Low-duty current is invisible.** At 30/255 the reading is 0 mV throughout a hold, so
   the duty normalisation (D4 / D5) is unverified below full drive; only full-drive searches are
   planned, so detection is not affected, but the APPLY current cannot be watched at light brake.
+  Obstacle bench 2026-12-19: at 50 % the current is visible (≈ 70–130 mV raw on a free rod), but
+  `mV × 255 / |drive|` gave ≈ 0.5 × the full-duty level, so the normalisation does not hold
+  between 100 and 50 % on this rig.
+- **R22 — Rod speed is not proportional to duty** (obstacle bench 2026-12-19). At 50 % duty the free
+  rod ran at ≈ 38–39 % of the full-duty speed. Any timed move at reduced duty cannot be scaled
+  linearly from the full-duty time. In this design every timed move (pre-take-up `S`, RELAX
+  margin(C), TIMEBASED moves, the search and retract limits) runs at full drive, so it is not
+  affected; what relies on reduced-duty timing is the proposed slow finish of D22 (its ≈ 0.3 s cost
+  and its `BRAKE_RETREAT_SLOW_MS` window). PWM(B) in APPLY sets force, not travel, but low
+  `pwm_min` values may barely move the rod (D13 note).
+- **R23 — Full duty into a stiff stop** (obstacle bench 2026-12-19). On a rigid stop at 100 % the
+  current sense saturated ≈ 150 ms after contact, at a load past the actuator's rating. APPLY at
+  full stick with `pwm_max` 100 holds 100 % until the 5 s heat cap (D13 note, D15). The hydraulic
+  brake is softer than the rigid stop, so the vehicle load is unknown until §4.2 / §10.7; the
+  `pwm_max` default and the heat-cap time go to the owner with §4.9.
+- **R24 — Baseline drift at reduced duty** (obstacle bench 2026-12-19). At 50 % the free level
+  drifted × 1.5–2 within one stroke, and the D5 rule replayed on the free-rod 50 % trace fired with
+  no obstacle at 1714 ms. All planned searches run at +255, where no false trigger was seen; a
+  search at reduced duty would need a different baseline scheme (not designed).
 
 ## Bench notes (stage 1, 2026-12-18 / 19)
 - **B1 — USB link loss with the Mac on its mains charger.** Twice the board's USB serial / JTAG
@@ -971,6 +1133,14 @@ Neither command changes the journal (no flash-write switch, no clear).
   `AsyncTCP.cpp:1619`, via `_s_accept` `:1656`, lwIP tcpip thread, `LoadProhibited`, excvaddr
   `0x30`). A pre-existing web-server library issue, unrelated to the brake; it needs its own
   change.
+- **B3 — Obstacle strokes need a short test-stroke time** (2026-12-19, afternoon). The obstacle runs
+  were ended by the host script's current rule (`brake abort` once the reading stayed above 2 ×
+  its free-travel baseline, or ≥ 2500 mV, for longer than 300 ms — 50 ms in the last run — or on 3
+  samples at saturation). In stage 1 the firmware has no
+  contact or stall stop of its own: with a dead host (USB loss, B1, or a crashed script) only the
+  test stroke's own time bound ends the push. **Bench rule:** for any stroke that can meet an
+  obstacle or the pads, set `ms` to the expected contact time + ≈ 0.5 s, never the 2.9–4 s used for
+  free-rod timing (on the rigid stop 100 % saturated the sense ≈ 150 ms after contact).
 
 ## Spec drift noticed (out of scope, not changed)
 `vehicle-systems` "Brake Control System" describes a `BrakeSystem` class (`setPosition()`,
@@ -990,6 +1160,8 @@ drive" and "Endstop logic unchanged" keep their names with new content.
 - **Q2** (decided if it happens): if the stage-1 recording shows no usable rise at pad contact, or
   no clean collapse of the retract current at the internal limit (R16), stop after stage 1
   (current display and retract bound stay) or look for a different cue in a new proposal?
+  Bench status 2026-12-19: a clean collapse on the free rod, and a clean rise on a rigid obstacle;
+  the rise at the real pads is still open.
 - **Q8** (after the stage-1 numbers): accept or strike D22, the slow finish of the retreat for a
   smaller, more repeatable coast?
 
