@@ -50,6 +50,13 @@ public:
      */
     void stop() override;
 
+    /**
+     * @brief Drive in force: the last setSpeed() value (-255..+255), 0 after stop() or before
+     * begin(). Selects the brake current-sense mux channel and feeds the stroke recorder
+     * (change add-brake-current-contact-control).
+     */
+    int16_t lastSpeed() const override { return currentSpeed_; }
+
 private:
     gpio_num_t rpwmPin_;
     gpio_num_t lpwmPin_;

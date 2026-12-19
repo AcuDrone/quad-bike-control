@@ -23,7 +23,7 @@
 #define RELAY_N(n) ((uint8_t)(1u << ((n) - 1)))
 
 // Probed addresses. Only these nine are ever used for the board decision; the on-board
-// PCA9557s at 0x1A (opto inputs) and 0x1C (mux, never addressed) are never a relay board.
+// PCA9557s at 0x1A (opto inputs) and 0x1C (current-sense mux control, BrakeCurrentSense) are never a relay board.
 constexpr uint8_t RELAY_LAW_PCA9557_ADDR     = 0x1F;
 constexpr uint8_t RELAY_LAW_XL9535_ADDR_MIN  = 0x20;
 constexpr uint8_t RELAY_LAW_XL9535_ADDR_MAX  = 0x27;

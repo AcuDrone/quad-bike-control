@@ -65,6 +65,9 @@ static bool s_heapLow = false;
 
 static EventJournal::SnapFn s_snapFn = nullptr;
 
+// What begin() found (USB console `brake boot`): written once at boot, read-only afterwards.
+static EventJournal::BootInfo s_bootInfo = {"UNKNOWN", false, 0, 0, 0};
+
 // ============================================================================
 // Helpers
 // ============================================================================
@@ -270,6 +273,9 @@ void EventJournal::begin() {
     // The ring is meaningful only after a reset that kept RTC memory (never after power-on).
     const bool replay = (rr != ESP_RST_POWERON) && jRingValid(s_ring);
     if (replay) s_prevRing = s_ring;
+    s_bootInfo.reset = resetToken(rr);
+    s_bootInfo.replay = replay;
+    s_bootInfo.replayFromBoot = replay ? s_prevRing.boot : 0;
     jRingReset(s_ring, s_boot);
     s_begun = true;
 
@@ -286,6 +292,8 @@ void EventJournal::begin() {
                  (unsigned long)s_prevRing.boot);
         appendFormatted(JSrc::RTC, JLvl::I, "replay", f, 0);
         jRingReplay(s_prevRing, lost, [](const char* l) { appendLine(l, strlen(l)); });
+        s_bootInfo.replayLines = (uint32_t)k;
+        s_bootInfo.replayLost = lost;
     }
 
     char prevMin[16];
@@ -533,6 +541,10 @@ int32_t EventJournal::journalBytes() {
 
 uint32_t EventJournal::bootNumber() {
     return s_boot;
+}
+
+EventJournal::BootInfo EventJournal::bootInfo() {
+    return s_bootInfo;
 }
 
 // ============================================================================

@@ -1,4 +1,5 @@
 #include "SteerDiag.h"
+#include "BrakeDiag.h"
 
 // Constants for the pure law (include/SteerDiagLaw.h)
 static const SteerDiagParams DIAG_PARAMS = {
@@ -33,7 +34,8 @@ SteerDiag::SteerDiag(SteeringController& steering, IMotorDriver& motor, const Sp
       lastDriveMs_(0),
       lastDuty_(0),
       dropped_(0),
-      hostWatch_() {
+      hostWatch_(),
+      brake_(nullptr) {
     line_[0] = '\0';
 }
 
@@ -102,7 +104,8 @@ const char* SteerDiag::abortReason() const {
 // from task context). Skipped while D-lines flow, never outside the window, and only when it
 // fits the ring buffer: a write that does not fit can block up to the TX timeout (100 ms).
 void SteerDiag::keepalive(uint32_t now) {
-    if (!steerDiagKeepaliveDue(active_, exp_.running(), lineSeen_, lastLineMs_, lastKeepaliveMs_, now,
+    const bool logging = exp_.running() || (brake_ && brake_->outputFlowing());
+    if (!steerDiagKeepaliveDue(active_, logging, lineSeen_, lastLineMs_, lastKeepaliveMs_, now,
                                STEER_DIAG_KEEPALIVE_WINDOW_MS, STEER_DIAG_KEEPALIVE_MS)) {
         return;
     }
@@ -171,6 +174,7 @@ void SteerDiag::handleLine(const char* line) {
     lastCmdMs_ = millis();
     lastLineMs_ = lastCmdMs_;   // keepalive window (lastCmdMs_ is also reset by setActive)
     lineSeen_ = true;
+    if (brake_ && brake_->handleLine(line)) return;   // `brake …` = USB brake bench console
     const SteerDiagCmd c = steerDiagParse(line, DIAG_LIMITS);
 
     switch (c.type) {
@@ -407,5 +411,5 @@ void SteerDiag::printStatus() {
 
 void SteerDiag::printHelp() {
     Serial.println("I,help,diag on|diag off|status|stop|s|ramp L|R [max=220] [step=2] [stepms=150] [start=40]|"
-                   "pulse L|R <duty> <ms>|hold L|R <duty> <ms>|goto <deg>");
+                   "pulse L|R <duty> <ms>|hold L|R <duty> <ms>|goto <deg>|brake help");
 }

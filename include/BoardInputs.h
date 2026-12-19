@@ -10,7 +10,8 @@
  * @brief Polled reader for the eight 5V opto-isolated (PC817) board inputs.
  *
  * The inputs live on the on-board PCA9557 U10 @ `PCA9557_ADDR_INPUTS` (0x1A) on
- * I2C2 (`Wire1`), shared with the on-board CD4051 mux expander U2 @0x1C. (Live
+ * I2C2 (`Wire1`), shared with the on-board CD4051 current-sense mux expander U2 @0x1C
+ * (BrakeCurrentSense). (Live
  * bus scans put U10 on I2C2; the schematic's port names suggested I2C1 — the
  * copper wins.) Consumers
  * (`TransmissionController::getPhysicalGear()`, `VehicleController::isBrakeReleased()`)

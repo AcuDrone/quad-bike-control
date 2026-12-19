@@ -1,4 +1,6 @@
 #include "WebPortal.h"
+#include "BrakeCurrentSense.h"
+#include "BrakeDiagLaw.h"
 #include "Changelog.h"
 #include "Debug.h"
 #include "DeviceId.h"
@@ -336,6 +338,91 @@ void WebPortal::setupWebServer() {
         response->addHeader("X-Journal-Ram-Lines", String((unsigned long)st->ramLines()));
         request->send(response);
     });
+    // GET /api/brake/trace — the ready brake stroke recording as a CSV attachment (change
+    // add-brake-current-contact-control, design D20), streamed in chunks from the AsyncTCP task:
+    // the control loop is never blocked. 409 {"error":"no trace"} unless a trace is ready; the
+    // download ends early if a new recording is armed meanwhile (sequence number changed). No
+    // other route starts with /api/brake, so the prefix match of this server cannot shadow it.
+    server.on("/api/brake/trace", HTTP_GET, [](AsyncWebServerRequest* request) {
+        if (BrakeCurrentSense::traceState() != BrakeCurrentSense::RecState::READY) {
+            request->send(409, "application/json", "{\"error\":\"no trace\"}");
+            return;
+        }
+        struct TraceStream {
+            uint32_t seq = 0;
+            int32_t hdr = 0;       // next header line (include/BrakeDiagLaw.h), −1 = rows
+            int32_t row = 0;       // next data row, 0..count-1
+            uint16_t count = 0;
+            BrakeTraceHeaderInfo info = {};
+            char line[200];        // one CSV line at a time (header lines < 200 B)
+            size_t len = 0;
+            size_t pos = 0;
+            bool done = false;
+        };
+        std::shared_ptr<TraceStream> st = std::make_shared<TraceStream>();
+        st->seq = BrakeCurrentSense::traceSeq();
+        st->count = BrakeCurrentSense::traceCount();
+        {
+            const BrakeCurrentSense::TraceMeta m = BrakeCurrentSense::traceMeta();
+            st->info = BrakeTraceHeaderInfo{FIRMWARE_VERSION, BOARD_NAME, millis(), m.startUptimeMs, st->count,
+                                            BRAKE_IS_SAMPLE_MS, m.travelMs, m.holdPwm, BRAKE_IS_MV_PER_A,
+                                            BRAKE_IS_SAT_MV};
+        }
+        AsyncWebServerResponse* response = request->beginChunkedResponse("text/csv",
+            [st](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+                (void)index;
+                size_t out = 0;
+                while (out < maxLen) {
+                    if (st->pos >= st->len) {
+                        // Next line. A new recording armed meanwhile ends the file here.
+                        if (st->done || BrakeCurrentSense::traceSeq() != st->seq ||
+                            BrakeCurrentSense::traceState() != BrakeCurrentSense::RecState::READY) {
+                            st->done = true;
+                            break;
+                        }
+                        // Same text as the USB console's `brake rec dump` (include/BrakeDiagLaw.h).
+                        int n = 0;
+                        if (st->hdr >= 0) {
+                            n = brakeTraceHeaderLine(st->hdr, st->line, sizeof(st->line), st->info);
+                            st->hdr = (n > 0) ? st->hdr + 1 : -1;
+                        }
+                        if (st->hdr < 0) {
+                            if (st->row < (int32_t)st->count) {
+                                BrakeCurrentSense::TraceSample smp;
+                                if (!BrakeCurrentSense::traceSample((uint16_t)st->row, smp)) {
+                                    st->done = true;
+                                    break;
+                                }
+                                const int mv = (smp.mv == BrakeCurrentSense::TRACE_MV_NONE) ? -1 : (int)smp.mv;
+                                n = brakeTraceRowLine(st->line, sizeof(st->line), smp.t,
+                                    BrakeCurrentSense::traceDriveToRaw(smp.drive),
+                                    (smp.flags & BrakeCurrentSense::TRACE_F_CH2) != 0, mv,
+                                    (smp.flags & BrakeCurrentSense::TRACE_F_IN5) != 0,
+                                    (smp.flags & BrakeCurrentSense::TRACE_F_SAT) != 0);
+                                st->row++;
+                            } else {
+                                st->done = true;
+                                break;
+                            }
+                        }
+                        if (n <= 0) { st->done = true; break; }
+                        st->len = ((size_t)n < sizeof(st->line)) ? (size_t)n : sizeof(st->line) - 1;
+                        st->pos = 0;
+                    }
+                    const size_t take = min(maxLen - out, st->len - st->pos);
+                    memcpy(buffer + out, st->line + st->pos, take);
+                    st->pos += take;
+                    out += take;
+                }
+                return out;   // 0 ends the chunked response
+            });
+        char disp[80];
+        snprintf(disp, sizeof(disp), "attachment; filename=\"%s-brake-trace.csv\"", apSsid_);
+        response->addHeader("Content-Disposition", disp);
+        response->addHeader("Cache-Control", "no-cache");
+        request->send(response);
+    });
+
     // OTA firmware update endpoint
     server.on("/update", HTTP_POST,
         // Handler when upload finishes
@@ -655,6 +742,8 @@ bool WebPortal::parseWebCommand(uint8_t* data, size_t len) {
     currentCommand.floatValue = 0.0f;
     currentCommand.boolValue = false;
     currentCommand.relay = doc["relay"] | 0;   // set_relay_test relay number; 0 if absent
+    // brake_test time in ms; a fractional value is rounded, 0 if absent
+    currentCommand.ms = doc["ms"].is<float>() ? (int32_t)lroundf(doc["ms"].as<float>()) : 0;
     if (doc.containsKey("value")) {
         if (doc["value"].is<bool>()) {
             currentCommand.boolValue = doc["value"].as<bool>();
@@ -735,6 +824,10 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     // of uint16 (1 member slot + 8 element slots, nothing copied; ≈ 144 B of memory, ≤ 51 B of
     // JSON) — worst case ≈ 8.87 + 0.14 ≈ 9.01 KB, only ≈ 0.21 KB under 9216, so the document grows
     // to 10240 (the size aztec already uses; +1 KB of static RAM) — ≈ 1.23 KB of headroom.
+    // Brake motor current since 1.6.10 (add-brake-current-contact-control, stage 1): brake_is_mv /
+    // brake_is_pk / brake_is_ok / brake_rec, 4 scalar slots (keys by pointer, nothing copied; ≈ 64 B
+    // of memory, ≈ 75 B of JSON) — worst case ≈ 9.01 + 0.06 ≈ 9.07 KB, ≈ 1.17 KB under 10240 (size
+    // unchanged). The stroke trace is never in telemetry (GET /api/brake/trace).
     // Static (single caller: the main-loop broadcast) so the larger document is off the stack.
     static StaticJsonDocument<10240> doc;
     doc.clear();
@@ -746,6 +839,10 @@ String WebPortal::createTelemetryJSON(const Telemetry& telemetry) {
     doc["brake_travel_ms"] = telemetry.brake_travel_ms; // ms
     doc["brake_hold_pwm"] = telemetry.brake_hold_pwm;   // 0-100, 0 = no hold push
     doc["brake_released"] = telemetry.brake_released;   // In5 endstop
+    doc["brake_is_mv"] = telemetry.brake_is_mv;         // brake motor current, node mV (-1 = invalid)
+    doc["brake_is_pk"] = telemetry.brake_is_pk;         // peak since the previous frame, mV
+    doc["brake_is_ok"] = telemetry.brake_is_ok;         // current sense valid
+    doc["brake_rec"] = telemetry.brake_rec;             // stroke recorder state 0-3
     doc["throttle_us"] = telemetry.throttle_us;
     doc["throttle_idle_us"] = telemetry.throttle_idle_us;
     doc["throttle_full_us"] = telemetry.throttle_full_us;

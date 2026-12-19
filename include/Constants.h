@@ -90,8 +90,10 @@
 #define PIN_SPEED_SENSOR    GPIO_NUM_8
 
 // CD4051 8:1 current-sense mux common output (BTS7960 IS channels), ADC1.
-// DEFINED ONLY — the mux-control PCA9557 U2 @ 0x1C is not driven by this firmware,
-// so this pin is not sampled. GPIO3 is also the JTAG-source strap; input-only use is safe.
+// Sampled since 1.6.10 (BrakeCurrentSense, change add-brake-current-contact-control): the
+// mux-control PCA9557 U2 @ 0x1C (PCA9557_ADDR_IS_MUX) selects the brake actuator's IS channel
+// (X7 L_IS = CH1 retract, R_IS = CH2 extend); every BRAKE_IS_SAMPLE_MS, ADC_11db.
+// GPIO3 is also the JTAG-source strap; input-only use is safe.
 #define PIN_ADC_IS_MUX      GPIO_NUM_3
 
 // ============================================================================
@@ -108,7 +110,9 @@
 //
 //   I2C1 "Wire"  (GPIO1/2)   : external header X14 only — NO device fitted, not started
 //   I2C2 "Wire1" (GPIO48/47) : BOTH on-board PCA9557s —
-//                              opto-input U10 0x1A, CD4051 mux U2 0x1C
+//                              opto-input U10 0x1A, CD4051 current-sense mux control U2 0x1C
+//                              (driven since 1.6.10: written at boot and on a brake
+//                              direction change only, BrakeCurrentSense)
 //                              + ONE external relay board on header X15:
 //                                the PCA9557 relay board 0x1F, or
 //                                the XL9535-K8V5 relay board 0x20..0x27 (default 0x20), or
@@ -155,7 +159,20 @@
 // XL9535 ACKs, TCA9554 NACKs) tells them apart before any register write.
 #define TCA9554_ADDR_MIN           0x20  // Relay_v2 TCA9554, straps A2A1A0 = 000
 #define TCA9554_ADDR_MAX           0x27  // Relay_v2 TCA9554, straps A2A1A0 = 111 (as built)
-#define PCA9557_ADDR_MUX_RESERVED  0x1C  // On-board CD4051 mux control U2 (I2C2) — NEVER addressed
+// On-board CD4051 (U1) current-sense mux control U2 (PCA9557, A2A1A0 = 100, I2C2), driven since
+// 1.6.10 by BrakeCurrentSense (was PCA9557_ADDR_MUX_RESERVED, never addressed). Bit map from
+// Control_v0.PDF sheet 2: INH = IO2, A = IO5, B = IO6, C = IO7; IO0 / IO1 / IO3 / IO4 not
+// connected (driven low as outputs so they never float). INH / A / B / C have the 10 kΩ pull-ups
+// R3–R6 to 3V3, so the mux is disabled (INH high) until U2 is configured. The relay board must
+// never be strapped to 0x1A or 0x1C.
+#define PCA9557_ADDR_IS_MUX        0x1C
+#define IS_MUX_BIT_INH             2     // U2 IO2 → CD4051 INH (pin 6), high = all channels off
+#define IS_MUX_BIT_A               5     // U2 IO5 → CD4051 A (pin 11)
+#define IS_MUX_BIT_B               6     // U2 IO6 → CD4051 B (pin 10)
+#define IS_MUX_BIT_C               7     // U2 IO7 → CD4051 C (pin 9)
+// Mux channels of the brake actuator's BTS7960 on X7 (Control_v0 sheets 1 + 2):
+#define IS_MUX_CH_BRAKE_RETRACT    1     // CH1 = Analog_3 = X7 L_IS (LPWM half-bridge, retract)
+#define IS_MUX_CH_BRAKE_EXTEND     2     // CH2 = Analog_4 = X7 R_IS (RPWM half-bridge, extend)
 
 // Opto-isolated input bit indices on PCA9557 U10.
 //
@@ -708,6 +725,18 @@ static_assert(STEER_PWM_MIN_DUTY >= STEER_PWM_TRACK_MIN_DUTY, "break-away floor 
 #define STEER_DIAG_HOLD_MAX_MS       1500   // ms — longest `hold`
 #define STEER_DIAG_GOTO_MAX_DEG      60.0f  // °  — |goto| target bound (the targets are also clamped to the limits)
 
+// USB brake bench console (BrakeDiag, tools/brake_diag.py; change add-brake-current-contact-control,
+// stage-1 addition 2026-12-18). `brake …` lines on the same USB-CDC console as the steering diag.
+#define BRAKE_DIAG_MAX_SPEED_KMH        0.5f   // km/h — test / set refused, a USB test stroke aborted, above this
+#define BRAKE_DIAG_STREAM_DEFAULT_S     10     // s — `brake stream` without a time
+#define BRAKE_DIAG_STREAM_MAX_S         60     // s — longest stream (it always ends by itself)
+#define BRAKE_DIAG_STREAM_EVERY_MAX     50     // `every=` decimation bound (one line per N 10 ms ticks)
+#define BRAKE_DIAG_TX_RESERVE           32     // bytes — stream / dump lines leave this much USB TX ring free
+#define BRAKE_DIAG_DUMP_LINES_PER_LOOP  16     // trace dump lines written per loop() at most
+#define BRAKE_DIAG_DUMP_STALL_MS        5000   // ms — dump abandoned after this long without a line out
+#define BRAKE_DIAG_JOURNAL_TAIL_MAX     500    // `brake journal <n>` bound (as GET /api/events?tail=)
+#define BRAKE_DIAG_JOURNAL_READS_PER_LOOP 4    // journal stream reads (≤ 256 B each) per loop() at most
+
 // Throttle Servo Parameters
 #define THROTTLE_SERVO_MIN_US    800   // Minimum servo pulse width (µs) — mechanical range floor / slider bound
 #define THROTTLE_SERVO_MAX_US    2200  // Maximum servo pulse width (µs) — mechanical range ceiling / slider bound
@@ -798,6 +827,23 @@ static_assert(STEER_PWM_MIN_DUTY >= STEER_PWM_TRACK_MIN_DUTY, "break-away floor 
 #define BRAKE_NVS_NAMESPACE    "brake"
 #define BRAKE_TRAVEL_NVS_KEY   "travel_ms"   // uint16, ms
 #define BRAKE_HOLD_NVS_KEY     "hold_pwm"    // uint8, PWM 0-255 scale
+
+// Brake motor current sense (BrakeCurrentSense, change add-brake-current-contact-control,
+// stage 1 = firmware 1.6.10: measured, displayed and recorded only).
+#define BRAKE_IS_SAMPLE_MS       10     // ms - one sample of PIN_ADC_IS_MUX every 10 ms
+#define BRAKE_IS_ADC_AVG         4      // calibrated conversions averaged per sample
+#define BRAKE_IS_SETTLE_SAMPLES  1      // samples discarded after a mux channel switch
+#define BRAKE_IS_RECOVER_MS      1000   // ms - U2 re-configuration retry period while faulted
+#define BRAKE_IS_SAT_MV          3000   // mV - sample at or above = saturated (flagged, not rejected)
+#define BRAKE_IS_MV_PER_A        476    // mV/A at the ADC node, NOMINAL (10 kΩ IS resistor, kILIS 8500) - display only
+// Stroke recorder + bench test stroke (design D20)
+#define BRAKE_TRACE_SAMPLES      800    // samples × BRAKE_IS_SAMPLE_MS = 8 s, 6 B each (static, 4.8 KB)
+#define BRAKE_TEST_MS_MIN        100    // ms - bench test stroke time range
+#define BRAKE_TEST_MS_MAX        4000
+// Retract time bound (design D15): every retraction toward target 0 ends at the latest
+// BRAKE_RETRACT_LIMIT_FACTOR × travel_ms after it started (In5 is broken on the quad).
+// include/BrakeLaw.h mirrors this literal (static_assert in VehicleController.cpp).
+#define BRAKE_RETRACT_LIMIT_FACTOR 2
 
 // ============================================================================
 // VEHICLE SPEED SENSOR (12V toothed-ring pickup, PCNT on PIN_SPEED_SENSOR)
@@ -1167,7 +1213,7 @@ enum class InputSource {
 // Firmware version string (semantic versioning: MAJOR.MINOR.PATCH)
 // Update this constant when releasing new firmware versions, and add a matching
 // entry to include/Changelog.h — the web UI shows both.
-#define FIRMWARE_VERSION "1.6.9"
+#define FIRMWARE_VERSION "1.6.10"
 
 // Hardware this build targets. One value per hardware branch ("Control_v0" on
 // master, "DevKitC-1" on old-board). Reported next to the version in telemetry

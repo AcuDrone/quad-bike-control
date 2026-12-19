@@ -151,6 +151,42 @@ inversion noted.
 **BTS7960 IS conditioning (X7/X8 pins 4/5 and all Analog_1..8):** 4.7K series + 10K to GND +
 BAV199 clamp + 100n, into the CD4051 mux.
 
+**CD4051 current-sense mux (U1) and its control expander U2 — sampled since 1.6.10** (change
+add-brake-current-contact-control, `BrakeCurrentSense`). U1 runs from 3V3 (VCC pin 16, C3 100n +
+C4 4.7µ), VEE (pin 7) and GND (pin 8) at GND; its common output (net "Analog") goes to GPIO3
+(`PIN_ADC_IS_MUX`, ADC1, `ADC_11db`). The select / enable lines come from PCA9557 **U2 @ 0x1C**
+(`PCA9557_ADDR_IS_MUX`, A2A1A0 = 100) on I2C2 (Control_v0.PDF sheet 2):
+
+| U2 pin | CD4051 | Constant | Pull-up |
+|--------|--------|----------|---------|
+| IO2 | INH (pin 6), high = all channels off | `IS_MUX_BIT_INH` 2 | R3 10K → 3V3 |
+| IO5 | A (pin 11) | `IS_MUX_BIT_A` 5 | R4 10K → 3V3 |
+| IO6 | B (pin 10) | `IS_MUX_BIT_B` 6 | R5 10K → 3V3 |
+| IO7 | C (pin 9) | `IS_MUX_BIT_C` 7 | R6 10K → 3V3 |
+| IO0 / IO1 / IO3 / IO4 | not connected (driven low as outputs) | — | — |
+
+With the pull-ups the mux is disabled (INH high) from power-on until U2 is configured. The firmware
+writes the output register `0x04` (mux off) **before** the configuration register `0x00` (all
+outputs), reads both back, and afterwards writes U2 only when the brake drive direction asks for the
+other channel (one write + read-back). Not yet measured on a board with a meter (task 0.2 of the
+change).
+
+| Mux channel | Input net | Source | Firmware use |
+|-------------|-----------|--------|--------------|
+| CH0 | Analog_2 | — | not used |
+| **CH1** | Analog_3 | **X7 L_IS** (brake BTS7960, LPWM half-bridge) | brake **retract** current (`IS_MUX_CH_BRAKE_RETRACT`, output byte `0x20`) |
+| **CH2** | Analog_4 | **X7 R_IS** (brake BTS7960, RPWM half-bridge) | brake **extend** current (`IS_MUX_CH_BRAKE_EXTEND`, output byte `0x40`) |
+| CH3 | Analog_1 | — | not used |
+| CH4 | Analog_8 | — | not used |
+| CH5 | Analog_5 | — | not used |
+| CH6 | Analog_7 | — | not used |
+| CH7 | Analog_6 | — | not used |
+
+Sampling: every 10 ms, 4 calibrated conversions averaged, the first sample after a channel switch
+discarded; published as node mV (amps only as a display estimate, nominal 476 mV/A = 10 kΩ IS
+resistor on the IBT-2 and kILIS 8500; the IBT-2's IS resistor marking is to be checked, "103"
+expected). The other BTS7960 IS lines (X6 / X8 / X9) are not used.
+
 ---
 
 ## 4. Peripheral / Bus Summary
@@ -169,7 +205,7 @@ BAV199 clamp + 100n, into the CD4051 mux.
 | Bus | SDA | SCL | Speed | Devices |
 |-----|-----|-----|-------|---------|
 | I2C1 (`Wire`) | 1 | 2 | 100 kHz | **X14 header only — no device fitted**, so `Wire` is not started (`PIN_I2C1_SDA`/`PIN_I2C1_SCL` defined, unused). The steering angle sensor is on CAN |
-| I2C2 (`Wire1`) | 48 | 47 | 100 kHz | **Both on-board PCA9557s plus the relay board.** Opto-input **U10 @ 0x1A** (A2A1A0 = 010); mux-control **U2 @ 0x1C** (A2A1A0 = 100); external relay board **@ 0x1F** on header X15. Opened once in `setup()` with a 20 ms transaction timeout; afterwards only the main-owned `I2cBusRecovery` routine restarts it (see "I2C2 timeout and bus unlock") |
+| I2C2 (`Wire1`) | 48 | 47 | 100 kHz | **Both on-board PCA9557s plus the relay board.** Opto-input **U10 @ 0x1A** (A2A1A0 = 010); mux-control **U2 @ 0x1C** (A2A1A0 = 100; driven since 1.6.10 — current-sense channel select, §3); external relay board **@ 0x1F** on header X15. Opened once in `setup()` with a 20 ms transaction timeout; afterwards only the main-owned `I2cBusRecovery` routine restarts it (see "I2C2 timeout and bus unlock") |
 
 > ⚠ **EMPIRICAL — established by live `i2cdetect`-style scans on the assembled board, and it
 > overrides the schematic reading.** The schematic's port names suggested the opto-input expander
@@ -277,7 +313,7 @@ Channel numbers are unchanged; only the throttle/transmission pins move to 15/16
 
 | GPIO | Source | Scaling |
 |------|--------|---------|
-| 3 | BTS7960 IS current sense, 8 channels via CD4051 (channel select A/B/C + enable on PCA9557 U2, I2C2) | per-channel 4.7K/10K + clamp |
+| 3 | BTS7960 IS current sense, 8 channels via CD4051 (channel select A/B/C + enable on PCA9557 U2, I2C2); sampled since 1.6.10 (brake CH1 / CH2, see §3) | per-channel 4.7K/10K + clamp |
 | 9 | 24V boost rail | 200K/24K → V24 = Vadc × 224/24 ≈ **Vadc × 9.33** (24V → ~2.57V) |
 
 ### PCNT
@@ -608,7 +644,7 @@ A separate 7s LiFePO4 battery also exists in the vehicle power system.
 | `PIN_CAN_INT` | 38 | MCP2515 interrupt → CAN task wake-up (FALLING edge); 2 ms polling fallback |
 | `PIN_BOOST_EN` | 46 | 24V boost enable → X10 |
 | `PIN_ADC_24V` | 9 | 24V rail measurement (÷9.33) |
-| `PIN_ADC_IS_MUX` | 3 | CD4051 common output — BTS7960 IS channels |
+| `PIN_ADC_IS_MUX` | 3 | CD4051 common output — BTS7960 IS channels; sampled since 1.6.10 (brake motor current) |
 | `PIN_SPEED_SENSOR` | 8 | Driveline speed sensor (PCNT) via the X2 6N137 opto input, inverted — from the pending speed-sensor change |
 
 ### Removed constants (function moved off-GPIO)
@@ -634,7 +670,7 @@ A separate 7s LiFePO4 battery also exists in the vehicle power system.
 | `RelayController` | Rewrite from direct GPIO to the relay-board PCA9557 @ 0x1F — bus passed in by `main.cpp` (**`Wire1`/I2C2** via X15) |
 | Boost control / telemetry | `PIN_BOOST_EN` on at boot; `PIN_ADC_24V` rail voltage into telemetry |
 | Console | Add `ARDUINO_USB_CDC_ON_BOOT=1` build flag (USB-CDC over USB-C) |
-| CD4051 IS mux (future) | PCA9557 U2 @ 0x1C drives A/B/C + enable; read on `PIN_ADC_IS_MUX` — brake-motor current monitoring |
+| CD4051 IS mux (`BrakeCurrentSense`, since 1.6.10) | PCA9557 U2 @ 0x1C (`PCA9557_ADDR_IS_MUX`) drives A/B/C + INH; read on `PIN_ADC_IS_MUX` — brake-motor current (CH1 retract / CH2 extend) |
 
 **Source files touched by the removed constants:** `include/Constants.h`, `include/VehicleController.h`,
 `src/main.cpp`, `src/RelayController.cpp`, `src/TransmissionController.cpp`.

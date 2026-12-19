@@ -12,6 +12,7 @@
 #include "MavlinkInterface.h"
 #include "RelayController.h"
 #include "BoardInputs.h"
+#include "BrakeCurrentSense.h"
 #include "CANController.h"
 #include "SpeedSensor.h"
 #include "EngineHourMeter.h"
@@ -36,7 +37,8 @@ public:
                       MavlinkInterface& mavlink,
                       RelayController& relayController,
                       BoardInputs& boardInputs,
-                      SpeedSensor& speedSensor);
+                      SpeedSensor& speedSensor,
+                      BrakeCurrentSense& brakeSense);
 
     /**
      * @brief Record that the 24V boost rail was enabled in setup() and prepare the
@@ -168,8 +170,9 @@ public:
      *
      * Read from the `BoardInputs` snapshot — never a `digitalRead()` and never an
      * I2C transaction of its own. A stale snapshot returns false ("not confirmed
-     * released"), so retraction stays bounded by BRAKE_SENSOR_OVERRUN_TIME /
-     * BRAKE_FULL_TRAVEL_TIME instead of stopping early on a failed read.
+     * released"), so a retraction never stops early on a failed read; it stays bounded by
+     * the retract time bound (BRAKE_RETRACT_LIMIT_FACTOR × travel_ms, since 1.6.10), exactly as
+     * with a sensor that never asserts (In5 is broken on the quad).
      *
      * @return true only if the endstop is confirmed reached
      */
@@ -184,6 +187,39 @@ public:
     uint16_t getBrakeTravelMs() const { return brakeTravelMs_; }
     /** @brief Brake hold drive in use, PWM 0–100 on the 0–255 scale, 0 = no push (NVS "brake"/hold_pwm) */
     uint8_t getBrakeHoldPwm() const { return brakeHoldPwm_; }
+    /** @brief Brake motor current sense + stroke recorder (telemetry brake_is_* / brake_rec) */
+    BrakeCurrentSense& brakeSense() { return brakeSense_; }
+    /** @brief A bench test stroke is running (updateBrakeControl() bypassed) */
+    bool isBrakeTestActive() const { return brakeTestActive_; }
+    /** @brief Brake target in force, 0–100 % (the applyBrake() value) */
+    float getBrakeTargetPct() const { return currentBrakeTarget_; }
+    /** @brief Drive last sent to the brake BTS7960, −255…255 (+ = extend) */
+    int16_t getBrakeDrive() const { return brake_.lastSpeed(); }
+    /** @brief Why the last bench test stroke ended (static token, "" before the first) and how long it ran */
+    const char* getBrakeTestEndReason() const { return brakeTestEndWhy_; }
+    uint32_t getBrakeTestRanMs() const { return brakeTestRanMs_; }
+    /** @brief ms left of the running test stroke (0 when none) */
+    uint32_t getBrakeTestMsLeft() const {
+        if (!brakeTestActive_) return 0;
+        const uint32_t el = millis() - brakeTestStartMs_;
+        return el >= brakeTestMs_ ? 0 : brakeTestMs_ - el;
+    }
+
+    /**
+     * @brief USB brake bench console (src/BrakeDiag.cpp): start a bench test stroke. The caller
+     * has already applied the USB gating (not MAVLink, no gear change, standstill) and the ranges
+     * (dutyPct −100…100 non-zero, ms BRAKE_TEST_MS_MIN…MAX). Same stroke as the web brake_test:
+     * recorder armed, updateBrakeControl() bypassed, estimate 100 % afterwards, aborted by
+     * set_brake, a source change or fail-safe entry.
+     */
+    void startBrakeTestUsb(int32_t dutyPct, uint32_t ms);
+    /** @brief Abort a running test stroke (USB console). @return true if one was running */
+    bool abortBrakeTest(const char* why) { return endBrakeTest(why); }
+    /**
+     * @brief USB brake bench console: set the normal brake target through applyBrake() — the
+     * path the web slider uses. A running test stroke is aborted first, as by the web set_brake.
+     */
+    void setBrakeTargetUsb(float pct);
 
     /**
      * @brief Set the brake full travel time / hold drive. Validated (BrakeLaw.h), persisted to
@@ -552,6 +588,7 @@ private:
     RelayController& relayController_;
     BoardInputs& boardInputs_;     // opto inputs (one line per gear + brake endstop)
     SpeedSensor& speedSensor_;     // hall speed sensor (updated from main.cpp)
+    BrakeCurrentSense& brakeSense_; // brake motor current (U2 mux + GPIO3), updated before the brake control
     EngineHourMeter engineHours_;  // OWNED by value: a counter, not a shared device
     CANController canController_;  // CAN bus controller (owned, not reference)
 
@@ -582,6 +619,24 @@ private:
     bool brakeIsMoving_;
     uint16_t brakeTravelMs_;            // full travel time in use, ms (NVS "brake"/travel_ms)
     uint8_t brakeHoldPwm_;              // hold drive in use, 0–100 PWM, 0 = coast (NVS "brake"/hold_pwm)
+
+    // Retract time bound (change add-brake-current-contact-control, design D15, stage 1): every
+    // retraction toward target 0 ends at the latest BRAKE_RETRACT_LIMIT_FACTOR × travel_ms after
+    // it started, whatever In5 says (In5 is broken on the quad).
+    uint32_t brakeRetractStartMs_;      // millis() when the running retraction toward 0 began
+    bool brakeRetractRunning_;          // a retraction toward target 0 is being timed
+    bool brakeRetractBounded_;          // stopped by the bound: nothing driven until a non-zero target
+    bool brakeRetractSawIn5_;           // In5 asserted during the running retraction (no journal line then)
+    bool brakeRetractJournaled_;        // `BRAKE I retract_bound` already written in this boot
+
+    // Bench test stroke (design D20, stage 1): drives the BTS7960 directly, bypassing
+    // updateBrakeControl() while it runs; WEB source only.
+    bool brakeTestActive_;
+    int16_t brakeTestDrive_;            // −255…255, + = extend
+    uint32_t brakeTestStartMs_;
+    uint32_t brakeTestMs_;
+    const char* brakeTestEndWhy_;       // static token: why the last test stroke ended ("" = none yet)
+    uint32_t brakeTestRanMs_;           // how long the last test stroke ran, ms
 
     // Pre-crank dwell and the ignition-OFF engine RPM clear (change add-precrank-dwell-setting)
     uint16_t crankDwellMs_;             // pre-crank dwell in use, ms (NVS "crank"/dwell_ms)
@@ -718,6 +773,21 @@ private:
     bool isUnderMavlinkControl() const {
         return currentInputSource_ == InputSource::MAVLINK && mavlink_.isSignalValid();
     }
+
+    /** @brief Start timing a retraction toward target 0 unless one is already timed (retract bound) */
+    void noteBrakeRetractDrive();
+
+    /** @brief Bench test stroke step: drive until the time is up (called instead of updateBrakeControl()) */
+    void updateBrakeTest(uint32_t nowMs);
+
+    /**
+     * @brief End or abort a running test stroke: stop, estimate 100 % (the next target 0 retracts
+     * fully, as after boot, under the retract time bound). No-op when no test runs.
+     * @return true if a test was running
+     */
+    bool endBrakeTest(const char* why);
+    /** @brief Start a test stroke at drive (−255…255) for ms — shared by the web and USB paths */
+    void beginBrakeTest(int16_t drive, uint32_t ms);
 
     /**
      * @brief Apply brake control with percentage (0-100%)
@@ -944,6 +1014,15 @@ private:
      */
     void processSetBrakeTravelMsCommand(float value, WebPortal& webPortal);
     void processSetBrakeHoldPwmCommand(float value, WebPortal& webPortal);
+
+    /**
+     * @brief Brake stroke recorder (`brake_rec_arm` / `brake_rec_stop`, any input source) and the
+     * bench test stroke (`brake_test`, value = duty −100…100 %, `ms` 100–4000; WEB source only,
+     * refused during a gear change). Change add-brake-current-contact-control, design D20.
+     */
+    void processBrakeRecArmCommand(WebPortal& webPortal);
+    void processBrakeRecStopCommand(WebPortal& webPortal);
+    void processBrakeTestCommand(float duty, int32_t ms, WebPortal& webPortal);
 
     /**
      * @brief Pre-crank dwell (`set_crank_dwell_ms` ms). Rounded to a whole ms, validated

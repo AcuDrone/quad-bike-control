@@ -8,6 +8,8 @@
 #include "SteeringController.h"
 #include "SteerDiagLaw.h"
 
+class BrakeDiag;
+
 /**
  * @brief Steering diagnostics console on the USB-CDC `Serial` (change
  * add-steering-serial-diagnostics). Host side: tools/steer_diag.py.
@@ -25,6 +27,7 @@
  *   status                  one I,status line (works with diag off too)
  *   stop | s                cut the motor at once, cancel the experiment (works with diag off too)
  *   help | ?                list the commands
+ *   brake …                 handed to the USB brake bench console (include/BrakeDiag.h)
  *   ramp L|R [max=220] [step=2] [stepms=150] [start=40]
  *                           duty from start, +step every stepms up to max; movement = 0.5° from the start
  *                           or STEER_DIAG_MOVE_RATE °/s toward the drive; then duty 0 and 600 ms of coast
@@ -82,6 +85,13 @@ public:
 
     bool isActive() const { return active_; }
 
+    /**
+     * @brief Hand every line whose first word is `brake` to the USB brake bench console
+     * (BrakeDiag, change add-brake-current-contact-control); its stream / dump pause the `K`
+     * keepalive like D-lines do. nullptr = steering only.
+     */
+    void setBrakeConsole(BrakeDiag* brake) { brake_ = brake; }
+
 private:
     SteeringController& steering_;
     IMotorDriver& motor_;
@@ -102,6 +112,7 @@ private:
     int16_t lastDuty_;
     uint32_t dropped_;
     SteerDiagHostWatch hostWatch_;   // debounced USB host-lost check
+    BrakeDiag* brake_;               // `brake …` lines go here (nullptr = none)
 
     void readSerial();
     void keepalive(uint32_t now);

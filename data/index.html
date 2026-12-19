@@ -1264,6 +1264,7 @@
                     <div data-i18n="brake_hold_hint" style="margin-top: 4px; font-size: 0.75em; color: var(--muted-foreground);">0 = no hold push</div>
                 </div>
                 <div id="brake-endstop" style="margin-top: 12px; font-size: 0.8em; color: var(--muted-foreground);">--</div>
+                <div id="brake-current-card" style="margin-top: 4px; font-size: 0.8em; color: var(--muted-foreground);">--</div>
                 <div id="brake-status-msg" style="margin-top: 8px; font-size: 0.8em; color: var(--success); min-height: 1.2em;"></div>
             </div>
             <!-- Gear Position Defaults -->
@@ -1570,6 +1571,32 @@
                         <span id="brake-value">0%</span>
                     </div>
                     <input type="range" min="0" max="100" value="0" id="brake-slider">
+                    <!-- Brake motor current, stroke recorder and bench test stroke (1.6.10,
+                         add-brake-current-contact-control stage 1): bench actions, not settings -->
+                    <div style="display: flex; align-items: center; gap: 6px; margin-top: 10px;">
+                        <div id="brake-current-tests" style="flex: 1; font-size: 0.8em; color: var(--muted-foreground);">--</div>
+                        <button type="button" class="help-btn" onclick="openHelp('brake_current_help', 'h_brake_current')" aria-label="Help" data-i18n-title="help_label">i</button>
+                    </div>
+                    <div style="display: flex; gap: 8px; align-items: center; margin-top: 8px;">
+                        <button type="button" id="brake-rec-btn" onclick="brakeRecArm()" data-i18n="btn_brake_rec" style="flex:1; padding:10px 8px; border-radius:6px; border:none; background:var(--secondary); color:var(--foreground); cursor:pointer;">Record stroke (8 s)</button>
+                        <button type="button" id="brake-rec-dl" onclick="brakeRecDownload()" data-i18n="btn_brake_dl" style="flex:1; padding:10px 8px; border-radius:6px; border:none; background:var(--secondary); color:var(--foreground); cursor:pointer;" disabled>Download CSV</button>
+                    </div>
+                    <div id="brake-rec-state" style="margin-top: 4px; font-size: 0.75em; color: var(--muted-foreground);"></div>
+                    <div style="margin-top: 12px; font-size: 0.8em; color: var(--muted-foreground);" data-i18n="h_brake_test">Test stroke</div>
+                    <div class="gear-buttons" style="margin-top: 6px; margin-bottom: 6px;">
+                        <button type="button" class="gear-btn active" id="brake-test-apply" onclick="brakeTestDir(1)" data-i18n="brake_test_apply">Apply</button>
+                        <button type="button" class="gear-btn" id="brake-test-release" onclick="brakeTestDir(-1)" data-i18n="brake_test_release">Release</button>
+                    </div>
+                    <div style="display: flex; gap: 8px; align-items: center; margin-top: 4px;">
+                        <input type="range" min="10" max="100" step="5" value="100" id="brake-test-duty" style="flex:1; min-width:0;" aria-label="duty">
+                        <span id="brake-test-duty-val" style="color:var(--foreground); min-width:5.5em; text-align:right; font-size:0.9em;">100 % duty</span>
+                    </div>
+                    <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px;">
+                        <input type="range" min="0.1" max="4" step="0.1" value="1" id="brake-test-time" style="flex:1; min-width:0;" aria-label="time">
+                        <span id="brake-test-time-val" style="color:var(--foreground); min-width:5.5em; text-align:right; font-size:0.9em;">1.0 s</span>
+                    </div>
+                    <button type="button" id="brake-test-btn" onclick="brakeTestRun()" data-i18n="btn_brake_test" style="width:100%; margin-top:8px; padding:10px 8px; border-radius:6px; border:none; background:color-mix(in srgb, var(--info) 65%, black); color:var(--foreground); cursor:pointer;" disabled>Test</button>
+                    <div id="brake-test-status" style="margin-top: 4px; font-size: 0.8em; color: var(--success); min-height: 1.2em;"></div>
                 </div>
             </div>
             <!-- Ignition & Lighting Control -->
@@ -1720,7 +1747,7 @@
                         <option value="" data-i18n="journal_all">All</option>
                         <option value="SYS">SYS</option><option value="SRC">SRC</option><option value="STEER">STEER</option>
                         <option value="VESC">VESC</option><option value="CAN">CAN</option><option value="I2C">I2C</option>
-                        <option value="RELAY">RELAY</option><option value="SNAP">SNAP</option><option value="RTC">RTC</option>
+                        <option value="RELAY">RELAY</option><option value="SNAP">SNAP</option><option value="RTC">RTC</option><option value="BRAKE">BRAKE</option>
                     </select>
                     <button class="gear-btn" onclick="loadJournal()" data-i18n="journal_refresh" style="flex: 1; padding: 8px 6px; font-size: 0.9em;">Refresh</button>
                     <button class="gear-btn" onclick="downloadJournal()" data-i18n="journal_download" style="flex: 1; padding: 8px 6px; font-size: 0.9em;">Download</button>
@@ -1960,7 +1987,7 @@
 
                 // Brake tuning card
                 card_brake: '🛑 Brake',
-                brake_help: 'The brake position is estimated by time (there is no position sensor). <b>Full travel time</b>: set it so that the panel\'s brake percentage reaches 100 % just as the actuator reaches its end. <b>Hold drive</b>: the push that keeps a held brake from creeping back; 0 = none, higher values heat the actuator and the driver.',
+                brake_help: 'The brake position is estimated by time (there is no position sensor). <b>Full travel time</b>: set it so that the panel\'s brake percentage reaches 100 % just as the actuator reaches its end. <b>Hold drive</b>: the push that keeps a held brake from creeping back; 0 = none, higher values heat the actuator and the driver. Since firmware 1.6.10 the motor is switched off at the latest 2 × the full travel time after a release starts (the In5 sensor is not relied on). <b>Brake current</b>: the motor current in millivolts at the ADC input, read-only here; amps are an estimate (record and test strokes are in Tests → Manual Control).',
                 lbl_brake_travel: 'Full travel time',
                 brake_travel_val: '%s ms',
                 lbl_brake_hold: 'Hold drive (PWM 0-100)',
@@ -1970,6 +1997,27 @@
                 invalid_brake_travel: 'Travel time must be 1000-3000 ms',
                 invalid_brake_hold: 'Hold drive must be a whole number 0-100',
                 brake_saving: 'Saving the brake setting...',
+                // Brake motor current, stroke recorder, test stroke (1.6.10)
+                h_brake_current: 'Brake motor current',
+                brake_current_line: 'Brake current: %s mV (≈ %s A), peak %s mV',
+                brake_current_sat: ' — at the ADC limit',
+                brake_current_unavail: 'Brake current: current sensor unavailable',
+                btn_brake_rec: 'Record stroke (8 s)',
+                btn_brake_rec_armed: 'Armed — cancel',
+                btn_brake_rec_recording: 'Recording… — stop',
+                btn_brake_dl: 'Download CSV',
+                brake_rec_state_0: '',
+                brake_rec_state_1: 'Armed: the recording starts when the brake actuator moves (slider or test stroke).',
+                brake_rec_state_2: 'Recording the stroke (up to 8 s)…',
+                brake_rec_state_3: 'Recording ready — download the CSV.',
+                h_brake_test: 'Test stroke (web control only)',
+                brake_test_apply: 'Apply',
+                brake_test_release: 'Release',
+                brake_test_duty_val: '%s % duty',
+                brake_test_time_val: '%s s',
+                btn_brake_test: 'Test',
+                brake_test_need_web: 'Take web control to run a test stroke',
+                brake_current_help: 'The <b>brake current</b> is the brake actuator\'s motor current, read through the BTS7960 current-sense output and the board\'s multiplexer. The number is the <b>voltage at the ADC input in millivolts</b>; the amps are only an <b>estimate</b> with nominal values (a 10 kΩ sense resistor on the driver module and the typical BTS7960 ratio 8500), so treat them as approximate. While the actuator extends the extend channel is read, while it retracts the retract channel; at rest the last channel stays. "Peak" is the highest reading since the previous update. "Current sensor unavailable" means the multiplexer\'s port expander does not answer — the brake itself keeps working.<br><b>Record stroke (8 s)</b> arms the recorder; the recording starts as soon as the actuator moves (from the brake slider or a test stroke) and stops after 8 s or when you tap the button again. Then <b>Download CSV</b> saves it: one row every 10 ms with the time, the drive (−255…255, + = extend), the channel, the millivolts, the raw In5 sensor and a saturation flag.<br><b>Test stroke</b> (only with web control taken): drives the actuator directly with the chosen direction, % duty and time, and records it automatically. Moving the brake slider, losing web control or a fail-safe aborts it. Afterwards the firmware assumes the brake is fully applied, so with the slider at 0 it retracts fully. Wheels off the ground for bench tests.',
 
                 // Throttle calibration card
                 card_throttle_cal: '🎚️ Throttle Calibration',
@@ -2547,7 +2595,7 @@
 
                 // Brake tuning card
                 card_brake: '🛑 Гальмо',
-                brake_help: 'Положення гальма оцінюється за часом (датчика положення немає). <b>Час повного ходу</b>: підберіть так, щоб відсоток гальма на панелі досягав 100 % саме тоді, коли актуатор доходить до краю. <b>Утримання</b>: підтиск, що не дає утримуваному гальму відпускатися; 0 = без утримання, більші значення гріють актуатор і драйвер.',
+                brake_help: 'Положення гальма оцінюється за часом (датчика положення немає). <b>Час повного ходу</b>: підберіть так, щоб відсоток гальма на панелі досягав 100 % саме тоді, коли актуатор доходить до краю. <b>Утримання</b>: підтиск, що не дає утримуваному гальму відпускатися; 0 = без утримання, більші значення гріють актуатор і драйвер. З прошивки 1.6.10 двигун вимикається щонайпізніше через 2 × час повного ходу після початку відпускання (на датчик In5 не покладаємося). <b>Струм гальма</b>: струм двигуна в мілівольтах на вході АЦП, тут лише для перегляду; ампери — оцінка (запис і тестовий хід — у Тести → Ручне керування).',
                 lbl_brake_travel: 'Час повного ходу',
                 brake_travel_val: '%s мс',
                 lbl_brake_hold: 'Утримання (ШІМ 0-100)',
@@ -2557,6 +2605,27 @@
                 invalid_brake_travel: 'Час ходу має бути 1000-3000 мс',
                 invalid_brake_hold: 'Утримання має бути цілим числом 0-100',
                 brake_saving: 'Збереження налаштування гальма...',
+                // Струм двигуна гальма, запис ходу, тестовий хід (1.6.10)
+                h_brake_current: 'Струм двигуна гальма',
+                brake_current_line: 'Струм гальма: %s мВ (≈ %s А), пік %s мВ',
+                brake_current_sat: ' — на межі АЦП',
+                brake_current_unavail: 'Струм гальма: датчик струму недоступний',
+                btn_brake_rec: 'Записати хід (8 с)',
+                btn_brake_rec_armed: 'Очікує — скасувати',
+                btn_brake_rec_recording: 'Запис… — зупинити',
+                btn_brake_dl: 'Завантажити CSV',
+                brake_rec_state_0: '',
+                brake_rec_state_1: 'Очікує: запис почнеться, коли актуатор гальма рушить (повзунок або тестовий хід).',
+                brake_rec_state_2: 'Запис ходу (до 8 с)…',
+                brake_rec_state_3: 'Запис готовий — завантажте CSV.',
+                h_brake_test: 'Тестовий хід (лише з веб-керуванням)',
+                brake_test_apply: 'Натиснути',
+                brake_test_release: 'Відпустити',
+                brake_test_duty_val: '%s % ШІМ',
+                brake_test_time_val: '%s с',
+                btn_brake_test: 'Тест',
+                brake_test_need_web: 'Візьміть веб-керування, щоб запустити тестовий хід',
+                brake_current_help: '<b>Струм гальма</b> — це струм двигуна актуатора гальма, виміряний через вихід датчика струму BTS7960 і мультиплексор плати. Число — це <b>напруга на вході АЦП у мілівольтах</b>; ампери — лише <b>оцінка</b> за номінальними значеннями (резистор датчика 10 кОм на модулі драйвера і типовий коефіцієнт BTS7960 8500), тож вони приблизні. Коли актуатор висувається, читається канал висування, коли втягується — канал втягування; у спокої лишається останній канал. «Пік» — найбільше значення від попереднього оновлення. «Датчик струму недоступний» означає, що розширювач портів мультиплексора не відповідає — саме гальмо при цьому працює.<br><b>Записати хід (8 с)</b> вмикає очікування запису; запис починається, щойно актуатор рушить (від повзунка гальма або тестового ходу), і зупиняється через 8 с або повторним натисканням кнопки. Потім <b>Завантажити CSV</b> зберігає його: рядок кожні 10 мс з часом, керуванням (−255…255, + = висування), каналом, мілівольтами, сирим станом датчика In5 і ознакою насичення.<br><b>Тестовий хід</b> (лише з веб-керуванням): керує актуатором напряму з вибраним напрямком, % ШІМ і часом і записує його автоматично. Рух повзунка гальма, втрата веб-керування або аварійний режим перериває його. Після нього прошивка вважає гальмо повністю натиснутим, тож із повзунком на 0 воно повністю відпускається. Для стендових перевірок колеса мають бути в повітрі.',
 
                 card_throttle_cal: '🎚️ Калібрування дроселя',
                 throttle_cal_help: 'Крайні точки серво дроселя (µs). <b>Двигун має бути вимкнено.</b> Натисніть <b>Почати</b>, потягніть повзунок — серво рухається наживо — потім <b>Зберегти</b>. Повний газ може бути меншим за холостий (дзеркальне серво).',
@@ -2981,6 +3050,9 @@
             renderCrankDwellHint();
             renderCrankMaxHint();
             renderWasher();
+            brakeTestLabels();
+            renderBrakeRec();
+            updateBrakeTestButton();
             const boostStatus = document.getElementById('boost-test-status');
             if (boostStatus) boostStatus.textContent = boostTestActive ? t('on') : t('off');
             const dbgBtn = document.getElementById('debug-toggle-btn');
@@ -3222,6 +3294,11 @@
                     washerCardStatus(data.success ? data.message : t('error_prefix') + data.message,
                                      data.success ? 'var(--success)' : 'var(--danger)');
                     if (!data.success) washerPulseRevert();
+                }
+                // Brake stroke recorder / test stroke (Tests → Manual Control)
+                if (data.message && (data.message.startsWith('Brake test') || data.message.startsWith('Brake recording'))) {
+                    brakeTestStatus(data.success ? data.message : t('error_prefix') + data.message,
+                                    data.success ? 'var(--success)' : 'var(--danger)');
                 }
                 // Brake tuning card
                 if (data.message && (data.message.startsWith('Brake travel') || data.message.startsWith('Brake hold') ||
@@ -3487,6 +3564,7 @@
             }
             updateSteerParkCard(data);
             updateBrakeCard(data);
+            updateBrakeCurrent(data);
             updateCrankDwell(data);
             updateCrankMax(data);
             updateWasher(data);
@@ -3815,6 +3893,7 @@
             }
             document.getElementById('throttle-slider').disabled = !controlsEnabled;
             document.getElementById('brake-slider').disabled = !controlsEnabled;
+            updateBrakeTestButton();
         }
 
         function sendCommand(cmd, value) {
@@ -4179,6 +4258,103 @@
                 saveBrakeTravelMs(Math.round(Number(sl.value)));   // one send on release
                 brakeDragging = false;
             });
+        })();
+
+        // ---- Brake motor current, stroke recorder, test stroke (1.6.10) ----
+        // Telemetry brake_is_mv / brake_is_pk (node mV, -1 = invalid), brake_is_ok, brake_rec
+        // (0 idle, 1 armed, 2 recording, 3 ready). The amps are an estimate with the nominal
+        // BRAKE_IS_MV_PER_A = 476 (10 kΩ IS resistor, kILIS 8500).
+        const BRAKE_IS_MV_PER_A = 476;
+        const BRAKE_IS_SAT_MV = 3000;
+        let brakeRecState = 0;
+        let brakeTestDirection = 1;
+        function brakeCurrentText(data) {
+            if (data.brake_is_ok !== true) return { text: t('brake_current_unavail'), color: 'var(--warning)' };
+            const mv = Number.isFinite(data.brake_is_mv) && data.brake_is_mv >= 0 ? data.brake_is_mv : 0;
+            const pk = Number.isFinite(data.brake_is_pk) && data.brake_is_pk >= 0 ? data.brake_is_pk : mv;
+            let text = t('brake_current_line', mv, (mv / BRAKE_IS_MV_PER_A).toFixed(1), pk);
+            if (mv >= BRAKE_IS_SAT_MV) text += t('brake_current_sat');
+            return { text: text, color: 'var(--foreground)' };
+        }
+        function updateBrakeCurrent(data) {
+            if (data.brake_is_ok === undefined) return;   // older firmware: lines stay at "--"
+            const c = brakeCurrentText(data);
+            ['brake-current-tests', 'brake-current-card'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) { el.textContent = c.text; el.style.color = c.color; }
+            });
+            brakeRecState = Number.isInteger(data.brake_rec) ? data.brake_rec : 0;
+            renderBrakeRec();
+            updateBrakeTestButton();
+        }
+        function renderBrakeRec() {
+            const btn = document.getElementById('brake-rec-btn');
+            if (btn) {
+                btn.textContent = t(brakeRecState === 1 ? 'btn_brake_rec_armed'
+                                  : brakeRecState === 2 ? 'btn_brake_rec_recording' : 'btn_brake_rec');
+                btn.style.background = (brakeRecState === 1 || brakeRecState === 2)
+                    ? 'color-mix(in srgb, var(--danger) 65%, black)' : 'var(--secondary)';
+            }
+            const dl = document.getElementById('brake-rec-dl');
+            if (dl) dl.disabled = brakeRecState !== 3;
+            const st = document.getElementById('brake-rec-state');
+            if (st) st.textContent = t('brake_rec_state_' + (brakeRecState >= 0 && brakeRecState <= 3 ? brakeRecState : 0));
+        }
+        function brakeRecArm() {
+            // Armed or recording: the same button stops (an empty arm ends as idle)
+            sendCommand((brakeRecState === 1 || brakeRecState === 2) ? 'brake_rec_stop' : 'brake_rec_arm');
+        }
+        function brakeRecDownload() {
+            if (brakeRecState !== 3) return;
+            const a = document.createElement('a');
+            a.href = '/api/brake/trace';
+            a.download = '';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+        }
+        function brakeTestStatus(text, color) {
+            const el = document.getElementById('brake-test-status');
+            if (!el) return;
+            el.textContent = text;
+            el.style.color = color;
+        }
+        function brakeTestDir(d) {
+            brakeTestDirection = d > 0 ? 1 : -1;
+            document.getElementById('brake-test-apply').classList.toggle('active', brakeTestDirection > 0);
+            document.getElementById('brake-test-release').classList.toggle('active', brakeTestDirection < 0);
+        }
+        function brakeTestLabels() {
+            const d = document.getElementById('brake-test-duty');
+            const tm = document.getElementById('brake-test-time');
+            const dv = document.getElementById('brake-test-duty-val');
+            const tv = document.getElementById('brake-test-time-val');
+            if (d && dv) dv.textContent = t('brake_test_duty_val', Math.round(Number(d.value)));
+            if (tm && tv) tv.textContent = t('brake_test_time_val', Number(tm.value).toFixed(1));
+        }
+        function brakeTestWebActive() {
+            return currentInputSource === 'WEB' && wsConnected;
+        }
+        function updateBrakeTestButton() {
+            const btn = document.getElementById('brake-test-btn');
+            if (btn) {
+                btn.disabled = !brakeTestWebActive();
+                btn.title = btn.disabled ? t('brake_test_need_web') : '';
+            }
+        }
+        function brakeTestRun() {
+            if (!brakeTestWebActive()) { brakeTestStatus(t('brake_test_need_web'), 'var(--danger)'); return; }
+            const duty = Math.round(Number(document.getElementById('brake-test-duty').value));
+            const ms = Math.round(Number(document.getElementById('brake-test-time').value) * 1000);
+            if (!Number.isInteger(duty) || duty < 10 || duty > 100 || !Number.isInteger(ms) || ms < 100 || ms > 4000) return;
+            ws.send(JSON.stringify({ cmd: 'brake_test', value: brakeTestDirection * duty, ms: ms }));
+        }
+        (function initBrakeTest() {
+            ['brake-test-duty', 'brake-test-time'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.addEventListener('input', brakeTestLabels);
+            });
+            brakeTestLabels();
         })();
 
         // ---- Gear sensor code calibration ----

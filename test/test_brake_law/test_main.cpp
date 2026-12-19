@@ -1,4 +1,5 @@
-// Native unit tests for the brake travel time / hold drive law (include/BrakeLaw.h).
+// Native unit tests for the brake travel time / hold drive law and the retract time bound
+// (include/BrakeLaw.h).
 // Run: pio test -e native
 #include <unity.h>
 #include "BrakeLaw.h"
@@ -58,6 +59,37 @@ static void test_or_default() {
     TEST_ASSERT_EQUAL_INT32(60, brakeHoldPwmOrDefault(60));
 }
 
+// Retract time bound (change add-brake-current-contact-control, task 3.0): 2 × travel_ms.
+static void test_retract_bound_edge() {
+    TEST_ASSERT_EQUAL_UINT32(3000u, brakeRetractLimitMs(1500));
+    TEST_ASSERT_FALSE(brakeRetractTimedOut(1000u, 1000u, 1500));          // just started
+    TEST_ASSERT_FALSE(brakeRetractTimedOut(1000u, 1000u + 2999u, 1500));  // 1 ms below 2 × travel
+    TEST_ASSERT_TRUE(brakeRetractTimedOut(1000u, 1000u + 3000u, 1500));   // at the bound
+    TEST_ASSERT_TRUE(brakeRetractTimedOut(1000u, 1000u + 3001u, 1500));
+}
+
+static void test_retract_bound_scales_with_travel() {
+    const int32_t travel[] = {1000, 1500, 3000};
+    for (int32_t t : travel) {
+        const uint32_t bound = 2u * (uint32_t)t;
+        TEST_ASSERT_EQUAL_UINT32(bound, brakeRetractLimitMs(t));
+        TEST_ASSERT_FALSE(brakeRetractTimedOut(500u, 500u + bound - 1u, t));
+        TEST_ASSERT_TRUE(brakeRetractTimedOut(500u, 500u + bound, t));
+    }
+    // A non-positive travel time uses the default (never a zero bound that fires at once).
+    TEST_ASSERT_EQUAL_UINT32(3000u, brakeRetractLimitMs(0));
+    TEST_ASSERT_FALSE(brakeRetractTimedOut(0u, 2999u, 0));
+}
+
+static void test_retract_bound_wraps() {
+    // Started 1 s before the 32-bit millis() rollover.
+    const uint32_t start = 0xFFFFFFFFu - 999u;
+    TEST_ASSERT_FALSE(brakeRetractTimedOut(start, start + 2999u, 1500));   // now = 1999 after wrap
+    TEST_ASSERT_TRUE(brakeRetractTimedOut(start, start + 3000u, 1500));
+    TEST_ASSERT_FALSE(brakeRetractTimedOut(start, 5u, 1500));              // 1006 ms elapsed
+    TEST_ASSERT_TRUE(brakeRetractTimedOut(start, 2000u, 1500));            // 3001 ms elapsed
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_rate_default);
@@ -65,5 +97,8 @@ int main(int, char**) {
     RUN_TEST(test_travel_validation);
     RUN_TEST(test_hold_validation);
     RUN_TEST(test_or_default);
+    RUN_TEST(test_retract_bound_edge);
+    RUN_TEST(test_retract_bound_scales_with_travel);
+    RUN_TEST(test_retract_bound_wraps);
     return UNITY_END();
 }

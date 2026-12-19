@@ -80,6 +80,14 @@ public:
     bool setDirection(uint8_t mask);
 
     /**
+     * @brief Read the configuration register (0x03) back for write verification
+     * (BrakeCurrentSense, U2 @0x1C).
+     * @param value Out: configuration register; left unmodified on failure
+     * @return true on a successful transaction
+     */
+    bool readConfigRegister(uint8_t& value) { return readRegister(REG_CONFIG, value); }
+
+    /**
      * @brief Write the polarity inversion register (0x02).
      * @param mask 1 = input bit is inverted when read
      * @return true on a successful transaction

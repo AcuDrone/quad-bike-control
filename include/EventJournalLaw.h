@@ -26,7 +26,9 @@
 #endif
 
 /** @brief Event source (the <SRC> column) */
-enum class JSrc : uint8_t { SYS, SRC, STEER, VESC, CAN, I2C, RELAY, SNAP, RTC, COUNT };
+// BRAKE (change add-brake-current-contact-control, 1.6.10) sits after RTC, the same position it
+// has on aztec (replace-aztec-brake-with-ibooster), so both branches keep one numbering.
+enum class JSrc : uint8_t { SYS, SRC, STEER, VESC, CAN, I2C, RELAY, SNAP, RTC, BRAKE, COUNT };
 
 /** @brief Level (the <LVL> column) */
 enum class JLvl : uint8_t { I, W, E };
@@ -42,6 +44,7 @@ inline const char* jSrcToken(JSrc s) {
         case JSrc::RELAY: return "RELAY";
         case JSrc::SNAP:  return "SNAP";
         case JSrc::RTC:   return "RTC";
+        case JSrc::BRAKE: return "BRAKE";
         default:          return "?";
     }
 }

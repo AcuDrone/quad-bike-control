@@ -154,6 +154,13 @@ it. Cards are shown in one column.
   pulse out of range (2000-20000 ms)" / "Failed to save the washer pulse"; telemetry
   `washer_pulse_ms`. The slider stays editable while the washer is off, with the muted note
   "Омивач вимкнено — тривалість не діє" / "Washer off — duration not in use". The ⓘ explains both.
+- **Brake** ("🛑 Гальмо" / "🛑 Brake", quad): full travel time slider, hold drive, the In5 endstop
+  line and, since 1.6.10, read-only under it the brake motor current line (same text as in Tests →
+  Manual control, below). Since 1.6.10 every retraction toward 0 % ends at the latest 2 × the full
+  travel time after it started (retract time bound): the motor is stopped and the estimate set to
+  0 %, silently — In5 is broken on the quad, so this ends every release; only the first one in a
+  boot is journaled (`BRAKE I retract_bound ms=<n>`). With In5 asserting, the old path (1 s overrun,
+  then stop) still ends it first.
 - **Gear position defaults**: one servo slider (0–100 %). Press **Start** to unlock it; dragging
   moves the transmission servo (at most 10 commands per second). **Save as R/N/H/L** stores the
   slider value for that gear (always available, it does not move the servo); the button of the
@@ -176,7 +183,28 @@ it. Cards are shown in one column.
 
 **Тести / Tests** (bench checks):
 - **Manual control**: Take / Release control, gear buttons, steering, throttle and brake sliders.
-  Disabled while MAVLink control is active.
+  Disabled while MAVLink control is active. Under the brake slider, since 1.6.10 (change
+  add-brake-current-contact-control, stage 1 — measured, shown and recorded only):
+  - the line "Струм гальма: N мВ (≈ X.X А), пік P мВ" / "Brake current: N mV (≈ X.X A), peak P mV"
+    (telemetry `brake_is_mv`, `brake_is_pk`; amps with the nominal 476 mV/A, an estimate), or
+    "Струм гальма: датчик струму недоступний" / "Brake current: current sensor unavailable" while
+    `brake_is_ok` is false (mux expander U2 not answering — the brake still works); ⓘ help;
+  - "Записати хід (8 с)" / "Record stroke (8 s)" (`brake_rec_arm`, any input source; reply
+    "Brake recording armed"): the recorder starts on the first loop with the actuator driven and
+    stops after 8 s (800 samples at 10 ms) or when the same button — then labelled
+    "… — stop" / "… — зупинити" — is pressed (`brake_rec_stop`, reply "Brake recording stopped (N
+    samples)"); arming again discards the old trace. "Завантажити CSV" / "Download CSV" is enabled
+    when `brake_rec` = 3 and fetches `GET /api/brake/trace`;
+  - "Тестовий хід" / "Test stroke": direction Натиснути / Відпустити (Apply / Release), duty slider
+    10–100 % step 5 ("% ШІМ" / "% duty"), time slider 0.1–4 s, button "Тест" / "Test" (disabled
+    unless web control is active). Sends `{"cmd":"brake_test","value":<±duty %>,"ms":<ms>}`; the
+    firmware drives the BTS7960 at round(duty × 255 / 100) for that time, bypassing the brake
+    control, arms the recorder itself, and afterwards sets the brake estimate to 100 % (so with the
+    slider at 0 it retracts fully, under the retract time bound). Replies, shown under the
+    controls: "Brake test N % for M ms", "Brake test aborted" (`set_brake`, a `brake_test` with
+    duty 0, an input-source change or a fail-safe abort it), or in the error colour "Brake test
+    needs web control", "Brake test refused during a gear change", "Brake test out of range (duty
+    -100-100 %, 100-4000 ms)".
 - **Ignition & lighting**: ignition OFF / ACC / START, front light, wheel lock (if fitted), 24 V
   boost rail, and their telemetry. Since 1.5.34 the wheel lock is set only here or from the ground
   station, not from the RC transmitter; it stays as set until changed here or from the GCS and is
@@ -208,7 +236,7 @@ it. Cards are shown in one column.
 - **Мережа / Network**: the access point SSID and IP address as reported by the firmware
   (read-only; network settings will be added later).
 - **Журнал подій / Event journal** (after Network): the last 100 journal lines (monospace, newest
-  at the bottom) with a source filter (All, SYS, SRC, STEER, VESC, CAN, I2C, RELAY, SNAP, RTC),
+  at the bottom) with a source filter (All, SYS, SRC, STEER, VESC, CAN, I2C, RELAY, SNAP, RTC, BRAKE),
   Refresh, Download and Clear (with a confirm). It refreshes on open and every 5 s while the System
   section is visible. The header shows the self-recovery counters VESC / CAN / I2C (`vesc_resync`,
   `can_reinit`, `i2c_unlock` since boot) and the journal size (`journal_bytes`); when the journal
@@ -398,7 +426,8 @@ once; off → `SYS I journal_fs on=0`, one final flush, then the files are left 
 still wait for the steering motor, at most 10 s). Clear deletes the files in either mode.
 
 Line format (ASCII, ≤ 120 bytes): `<boot> <uptime_s.mmm> <SRC> <LVL> <event> k=v k=v ...`, levels
-`I`/`W`/`E`, sources `SYS SRC STEER VESC CAN I2C RELAY SNAP RTC`; each boot starts with
+`I`/`W`/`E`, sources `SYS SRC STEER VESC CAN I2C RELAY SNAP RTC BRAKE` (`BRAKE` since 1.6.10, the same enum
+position as on aztec); each boot starts with
 `# boot=N fw=… reset=…`. The same (source, event) is written at most once per 2 s; repeats are counted
 as `sup=N` on the next line of that pair. Examples:
 
@@ -412,6 +441,12 @@ as `sup=N` on the next line of that pair. Examples:
 47 60.001 SNAP I lws_fps=100 vesc_good=198 drop=0 resync=0 can_reinit=0 i2c_unlock=0
 47 60.002 CAN I stats rx=6000 drop=0 hwm=3 ovr=0 int=5990 poll=10 tx=180 txf=0 bmax=310 miss=0
 ```
+
+Brake current sense (fw 1.6.10): `I2C W ismux_fail addr=0x1C err=<n>` once per fault episode of
+the current-sense mux expander U2 (a failed boot configuration counts; retried every 1 s through the
+shared I2C2 recovery), `I2C I ismux_ok addr=0x1C` when it is configured again; `BRAKE I retract_bound
+ms=<n>` the first time in a boot that a brake retraction is ended by the retract time bound without
+In5 asserting (info, never a warning).
 
 `CAN I stats` (fw 1.5.38, every 60 s): per-window counts of the CAN task — `rx` frames read, `drop`
 receive-queue drops, `ovr` MCP2515 RX overflow flags, `int` INT wake-ups, `poll` frames found on a
@@ -436,6 +471,16 @@ HTTP API (text/plain, streamed; the main loop never waits for a reader):
 - `GET /api/events/download` — `/events.1` then `/events.log`, then the RAM lines, as one attachment
   (`<SSID>-events-boot<N>.log`). Rotation is postponed while it streams.
 - `GET /api/events/config` → `{"fs":false}` — the flash-write switch.
+- `GET /api/brake/trace` (fw 1.6.10) — the ready brake stroke recording, chunked `text/csv`
+  attachment `<SSID>-brake-trace.csv`: `#` header lines (firmware, board, uptime, recording start,
+  sample count, `travel_ms`, `hold_pwm`, the nominal `is_mv_per_a` 476 and the column legend), then
+  `t_ms,drive,ch,mv,in5,sat` — ms from the recording start, drive −255…255 (+ = extend; stored with
+  7 bits, exact at 0 and ±255), mux channel 1 (X7 L_IS, retract) / 2 (X7 R_IS, extend), node mV (−1 =
+  the sample discarded after a channel switch, or the sense unavailable), raw In5, mv ≥ 3000. 409
+  `{"error":"no trace"}` unless `brake_rec` = 3; the response ends early if a new recording is armed
+  during it. Telemetry keys (5 Hz): `brake_is_mv` (latest sample, mV, −1 = invalid), `brake_is_pk`
+  (highest sample since the previous frame, −1 = invalid), `brake_is_ok`, `brake_rec` (0 idle, 1
+  armed, 2 recording, 3 ready). The trace is never sent in telemetry.
 - `POST /api/events/config` with `{"fs":true}` / `{"fs":false}` → `{"success":true,"fs":…}`
   (400 `{"success":false,"message":…}` for invalid JSON or a missing boolean `fs`). Applied by the
   main loop on its next iteration (persisted to NVS, `journal_fs on=…` line, flush).

@@ -40,6 +40,7 @@ public:
         float floatValue;  // Float value (for steering: -100 to +100, throttle: 0 to 100, brake: 0 to 100)
         bool boolValue;    // Bool value (for light: true/false)
         int32_t relay;     // Relay number for set_relay_test (JSON "relay", 1..8); 0 if absent
+        int32_t ms;        // Time for brake_test (JSON "ms", whole ms); 0 if absent
         bool hasCommand;   // True if valid command received
     };
 
@@ -54,6 +55,10 @@ public:
         uint16_t brake_travel_ms; // Brake full travel time in use (ms)
         uint8_t brake_hold_pwm;   // Brake hold drive in use (0-100 PWM, 0 = no push)
         bool brake_released;      // Released endstop (In5) asserted in a valid expander snapshot
+        int16_t brake_is_mv;      // Brake motor current: latest sample, node mV (-1 = sense invalid)
+        int16_t brake_is_pk;      // Highest sample since the previous frame, mV (-1 = sense invalid)
+        bool brake_is_ok;         // Current sense valid (mux expander U2 configured and verified)
+        uint8_t brake_rec;        // Stroke recorder: 0 idle, 1 armed, 2 recording, 3 ready
         uint16_t throttle_us;         // Throttle servo pulse width (µs)
         uint16_t throttle_idle_us;    // Calibrated idle endpoint (µs)
         uint16_t throttle_full_us;    // Calibrated full-throttle endpoint (µs)

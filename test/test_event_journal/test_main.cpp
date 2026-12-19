@@ -86,6 +86,21 @@ static void test_dedupe_exempt() {
     TEST_ASSERT_FALSE(d.admit(JSrc::SYS, "loop_overrun", 20, sup));
 }
 
+// Source BRAKE (change add-brake-current-contact-control, stage 1): token, same enum position
+// as on aztec (after RTC), the stage-1 retract_bound line, deduped like any other event
+static void test_brake_source() {
+    TEST_ASSERT_EQUAL_STRING("BRAKE", jSrcToken(JSrc::BRAKE));
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)JSrc::RTC + 1, (uint8_t)JSrc::BRAKE);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)JSrc::BRAKE + 1, (uint8_t)JSrc::COUNT);
+    char out[JOURNAL_LINE_MAX + 1];
+    jFormatLine(out, 12, 4100, JSrc::BRAKE, JLvl::I, "retract_bound", "ms=3000", 0);
+    TEST_ASSERT_EQUAL_STRING("12 4.100 BRAKE I retract_bound ms=3000\n", out);
+    JDedupe<24> d(2000);
+    uint32_t sup = 0;
+    TEST_ASSERT_TRUE(d.admit(JSrc::BRAKE, "retract_bound", 10, sup));
+    TEST_ASSERT_FALSE(d.admit(JSrc::BRAKE, "retract_bound", 20, sup));
+}
+
 static void test_dedupe_pending_drain() {
     JDedupe<24> d(2000);
     uint32_t sup = 0;
@@ -302,6 +317,7 @@ int main(int, char**) {
     RUN_TEST(test_format_newline_sanitised);
     RUN_TEST(test_dedupe_burst);
     RUN_TEST(test_dedupe_exempt);
+    RUN_TEST(test_brake_source);
     RUN_TEST(test_dedupe_pending_drain);
     RUN_TEST(test_dedupe_lru);
     RUN_TEST(test_rotation);

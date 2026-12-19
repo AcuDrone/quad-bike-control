@@ -110,6 +110,13 @@ WebPortal::Telemetry TelemetryManager::collectTelemetry() {
     telemetry.brake_travel_ms = vehicleController_.getBrakeTravelMs();
     telemetry.brake_hold_pwm = vehicleController_.getBrakeHoldPwm();
     telemetry.brake_released = vehicleController_.isBrakeReleased();
+    // Brake motor current (stage 1 of add-brake-current-contact-control): latest sample, the peak
+    // since the previous frame (read-and-reset once per frame), validity, recorder state
+    BrakeCurrentSense& isense = vehicleController_.brakeSense();
+    telemetry.brake_is_ok = isense.isValid();
+    telemetry.brake_is_mv = (int16_t)isense.lastMv();
+    telemetry.brake_is_pk = (int16_t)isense.peakMvAndReset();
+    telemetry.brake_rec = (uint8_t)isense.recState();
     telemetry.mav_active = mavlink_.isSignalValid();
     telemetry.web_control = vehicleController_.isWebControl();
 

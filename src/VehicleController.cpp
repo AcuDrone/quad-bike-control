@@ -2,6 +2,7 @@
 #include "Debug.h"
 #include "EventJournal.h"
 #include "BrakeLaw.h"
+#include "BrakeDiagLaw.h"
 
 // BrakeLaw.h cannot include Constants.h (native tests): keep its literals in sync.
 static_assert(BRAKE_LAW_TRAVEL_MS_MIN == BRAKE_TRAVEL_MS_MIN, "BrakeLaw.h travel min out of sync");
@@ -10,6 +11,7 @@ static_assert(BRAKE_LAW_TRAVEL_MS_DEFAULT == BRAKE_FULL_TRAVEL_TIME, "BrakeLaw.h
 static_assert(BRAKE_LAW_HOLD_PWM_MIN == BRAKE_HOLD_PWM_MIN, "BrakeLaw.h hold min out of sync");
 static_assert(BRAKE_LAW_HOLD_PWM_MAX == BRAKE_HOLD_PWM_MAX, "BrakeLaw.h hold max out of sync");
 static_assert(BRAKE_LAW_HOLD_PWM_DEFAULT == BRAKE_HOLD_SPEED, "BrakeLaw.h hold default out of sync");
+static_assert(BRAKE_LAW_RETRACT_LIMIT_FACTOR == BRAKE_RETRACT_LIMIT_FACTOR, "BrakeLaw.h retract limit factor out of sync");
 // SpeedGovernorLaw.h cannot include Constants.h (native tests): keep its range literals in sync.
 static_assert(GOV_LAW_KP_MIN == GOV_KP_MIN && GOV_LAW_KP_MAX == GOV_KP_MAX, "SpeedGovernorLaw.h Kp range out of sync");
 static_assert(GOV_LAW_KI_MIN == GOV_KI_MIN && GOV_LAW_KI_MAX == GOV_KI_MAX, "SpeedGovernorLaw.h Ki range out of sync");
@@ -47,7 +49,8 @@ VehicleController::VehicleController(SteeringController& steering,
                                      MavlinkInterface& mavlink,
                                      RelayController& relayController,
                                      BoardInputs& boardInputs,
-                                     SpeedSensor& speedSensor)
+                                     SpeedSensor& speedSensor,
+                                     BrakeCurrentSense& brakeSense)
     : steering_(steering),
       throttle_(throttle),
       transmission_(transmission),
@@ -56,6 +59,7 @@ VehicleController::VehicleController(SteeringController& steering,
       relayController_(relayController),
       boardInputs_(boardInputs),
       speedSensor_(speedSensor),
+      brakeSense_(brakeSense),
       boostEnabled_(true),
       boostEnabledAtMs_(0),
       rail24V_(0.0f),
@@ -76,6 +80,17 @@ VehicleController::VehicleController(SteeringController& steering,
       brakeIsMoving_(false),
       brakeTravelMs_(BRAKE_FULL_TRAVEL_TIME),
       brakeHoldPwm_(BRAKE_HOLD_SPEED),
+      brakeRetractStartMs_(0),
+      brakeRetractRunning_(false),
+      brakeRetractBounded_(false),
+      brakeRetractSawIn5_(false),
+      brakeRetractJournaled_(false),
+      brakeTestActive_(false),
+      brakeTestDrive_(0),
+      brakeTestStartMs_(0),
+      brakeTestMs_(0),
+      brakeTestEndWhy_(""),
+      brakeTestRanMs_(0),
       crankDwellMs_(ACC_PRECRANK_DWELL_MS),
       crankMaxMs_(CRANKING_TIMEOUT),
       prevIgnitionOn_(false),
@@ -548,8 +563,18 @@ void VehicleController::update() {
     // Update position control for transmission actuator
     transmission_.update();
 
-    // Update brake actuator control
-    updateBrakeControl();
+    // Brake motor current (change add-brake-current-contact-control, stage 1): channel follow +
+    // sampling + stroke recorder, on the drive in force from the previous iteration. Measured
+    // only — the brake control below does not read it.
+    const uint32_t brakeNowMs = millis();
+    brakeSense_.update(brakeNowMs, brake_.lastSpeed(), isBrakeReleased());
+
+    // Update brake actuator control (a bench test stroke bypasses it while it runs)
+    if (brakeTestActive_) {
+        updateBrakeTest(brakeNowMs);
+    } else {
+        updateBrakeControl();
+    }
 }
 
 void VehicleController::setInputSource(InputSource source) {
@@ -563,6 +588,7 @@ void VehicleController::setInputSource(InputSource source) {
                      INPUT_SOURCE_NAME_FAILSAFE);
         EventJournal::log(JSrc::SRC, JLvl::I, "change", "from=%s to=%s",
                           inputSourceName(currentInputSource_), inputSourceName(source));
+        endBrakeTest("source change");   // a bench test stroke never outlives web control
         if (source == InputSource::WEB) {
             webThrottleDemandPct_ = 0.0f;
             throttle_.idle();
@@ -734,6 +760,17 @@ void VehicleController::processWebCommand(const WebPortal::WebCommand& cmd, WebP
     } else if (cmd.cmd == "set_brake_hold_pwm") {
         processSetBrakeHoldPwmCommand(cmd.floatValue, webPortal);
         return;
+    } else if (cmd.cmd == "brake_rec_arm") {
+        // Stroke recorder: passive, any input source
+        processBrakeRecArmCommand(webPortal);
+        return;
+    } else if (cmd.cmd == "brake_rec_stop") {
+        processBrakeRecStopCommand(webPortal);
+        return;
+    } else if (cmd.cmd == "brake_test") {
+        // Bench test stroke: checks the WEB source itself, for its own refusal text
+        processBrakeTestCommand(cmd.floatValue, cmd.ms, webPortal);
+        return;
     } else if (cmd.cmd == "set_crank_dwell_ms") {
         processSetCrankDwellCommand(cmd.floatValue, webPortal);
         return;
@@ -831,6 +868,7 @@ void VehicleController::applyFailsafe() {
         steering_.setSteeringPercent(0.0f);
         throttle_.idle();
         webThrottleDemandPct_ = 0.0f;  // a demand that outlives the idle would reopen the throttle
+        endBrakeTest("failsafe");   // normally already ended by the source change
         brake_.stop();         // Stop brake actuator (hold position)
         brakeIsMoving_ = false;
         brakeSensorTriggerTime_ = 0;  // Reset sensor trigger
@@ -2336,6 +2374,11 @@ void VehicleController::processBrakeCommand(float value, WebPortal& webPortal) {
         return;
     }
 
+    // A running bench test stroke is aborted by any brake command
+    if (endBrakeTest("set_brake")) {
+        webPortal.sendResponse(true, "Brake test aborted");
+    }
+
     // Apply brake percentage (uses same mechanism as MAVLink control)
     applyBrake(value);
     webPortal.sendResponse(true, "Brake set to " + String((int)value) + "%");
@@ -2719,6 +2762,39 @@ void VehicleController::applyBrake(float brakePct) {
 }
 
 void VehicleController::updateBrakeControl() {
+    // Retract time bound (change add-brake-current-contact-control, design D15, stage 1).
+    // A non-zero target ends any timed retraction and re-enables the drive after a bound stop.
+    if (currentBrakeTarget_ != 0.0f) {
+        brakeRetractRunning_ = false;
+        brakeRetractBounded_ = false;
+    } else if (brakeRetractBounded_) {
+        return;   // stopped by the bound: nothing is driven until the next non-zero target
+    } else if (brakeRetractRunning_ &&
+               brakeRetractTimedOut(brakeRetractStartMs_, millis(), brakeTravelMs_)) {
+        // The bound passed before today's In5 path ended the retraction (In5 stuck "not
+        // asserted", or asserting very late): a normal, silent stop. The actuator's own limit
+        // switch has cut the motor long before; this only removes the −255 left commanded.
+        const uint32_t ranMs = millis() - brakeRetractStartMs_;
+        brake_.stop();
+        currentBrakePosition_ = 0.0f;
+        brakeIsMoving_ = false;
+        lastBrakeUpdateTime_ = 0;
+        brakeSensorTriggerTime_ = 0;
+        brakeRetractRunning_ = false;
+        brakeRetractBounded_ = true;
+        Debug::printfFeature(DebugFeature::BRAKE,
+            "[BRAKE] Retract time bound: stopped after %lu ms (%d x travel %u ms)%s\n",
+            (unsigned long)ranMs, BRAKE_RETRACT_LIMIT_FACTOR, (unsigned)brakeTravelMs_,
+            brakeRetractSawIn5_ ? ", In5 asserted late" : ", In5 never asserted");
+        // One info line per boot, the first time a retraction ends without In5 (never a warning:
+        // with In5 stuck "not asserted" the bound ends every release).
+        if (!brakeRetractSawIn5_ && !brakeRetractJournaled_) {
+            brakeRetractJournaled_ = true;
+            EventJournal::log(JSrc::BRAKE, JLvl::I, "retract_bound", "ms=%lu", (unsigned long)ranMs);
+        }
+        return;
+    }
+
     float positionError = currentBrakeTarget_ - currentBrakePosition_;
 
     // Special case: If target is 0% (released), check sensor for confirmation with overrun
@@ -2756,10 +2832,13 @@ void VehicleController::updateBrakeControl() {
                 lastBrakeUpdateTime_ = 0;
             }
             brake_.stop();
+            brakeRetractRunning_ = false;   // ended by today's In5 path, before the bound
             return;
         } else {
             // Still in overrun period - keep retracting
             brake_.setSpeed(-255);
+            noteBrakeRetractDrive();       // the overrun drives −255 toward 0: under the retract bound
+            brakeRetractSawIn5_ = true;    // ended by the bound now = In5 asserted late, no journal line
             static uint32_t lastOverrunLog = 0;
             if (now - lastOverrunLog > 100) {
                 Debug::printfFeature(DebugFeature::BRAKE,
@@ -2793,6 +2872,9 @@ void VehicleController::updateBrakeControl() {
 
         // Apply speed to actuator
         brake_.setSpeed(speed);
+        if (speed < 0 && currentBrakeTarget_ == 0.0f) {
+            noteBrakeRetractDrive();   // a retraction toward 0 begins (or continues)
+        }
 
         // Update estimated position based on time and speed
         uint32_t now = millis();
@@ -2849,6 +2931,112 @@ void VehicleController::updateBrakeControl() {
             brake_.stop();
         }
     }
+}
+
+void VehicleController::noteBrakeRetractDrive() {
+    if (!brakeRetractRunning_) {
+        brakeRetractRunning_ = true;
+        brakeRetractSawIn5_ = false;
+        brakeRetractStartMs_ = millis();
+    }
+}
+
+// ---- Bench test stroke (change add-brake-current-contact-control, design D20) ----
+
+void VehicleController::updateBrakeTest(uint32_t nowMs) {
+    if ((uint32_t)(nowMs - brakeTestStartMs_) >= brakeTestMs_) {
+        endBrakeTest("done");
+        return;
+    }
+    brake_.setSpeed(brakeTestDrive_);
+}
+
+bool VehicleController::endBrakeTest(const char* why) {
+    if (!brakeTestActive_) {
+        return false;
+    }
+    brakeTestActive_ = false;
+    brake_.stop();
+    brakeTestEndWhy_ = why;
+    brakeTestRanMs_ = millis() - brakeTestStartMs_;
+    // Position unknown after a free drive: estimate 100 %, as after boot, so a target 0
+    // retracts fully (under the retract time bound) and a non-zero target moves from there.
+    currentBrakePosition_ = 100.0f;
+    brakeIsMoving_ = false;
+    lastBrakeUpdateTime_ = 0;
+    brakeSensorTriggerTime_ = 0;
+    brakeRetractRunning_ = false;
+    brakeRetractBounded_ = false;
+    Debug::printfFeature(DebugFeature::BRAKE,
+        "[BRAKE] Test stroke %s after %lu ms (drive %d) - estimate set to 100%%\n",
+        why, (unsigned long)(millis() - brakeTestStartMs_), (int)brakeTestDrive_);
+    return true;
+}
+
+void VehicleController::processBrakeRecArmCommand(WebPortal& webPortal) {
+    brakeSense_.recArm(brakeTravelMs_, brakeHoldPwm_);
+    webPortal.sendResponse(true, "Brake recording armed");
+}
+
+void VehicleController::processBrakeRecStopCommand(WebPortal& webPortal) {
+    const uint16_t n = brakeSense_.recStop();
+    webPortal.sendResponse(true, "Brake recording stopped (" + String((unsigned)n) + " samples)");
+}
+
+void VehicleController::processBrakeTestCommand(float duty, int32_t ms, WebPortal& webPortal) {
+    if (!isfinite(duty)) {
+        webPortal.sendResponse(false, "Brake test out of range (duty -100-100 %, 100-4000 ms)");
+        return;
+    }
+    const long dutyPct = lroundf(duty);
+    if (dutyPct == 0) {
+        // duty 0 = abort (also answered when nothing runs, so the page always gets a reply)
+        endBrakeTest("aborted");
+        webPortal.sendResponse(true, "Brake test aborted");
+        return;
+    }
+    if (currentInputSource_ != InputSource::WEB) {
+        webPortal.sendResponse(false, "Brake test needs web control");
+        return;
+    }
+    if (transmission_.isGearChangeActive()) {
+        webPortal.sendResponse(false, "Brake test refused during a gear change");
+        return;
+    }
+    if (dutyPct < -100 || dutyPct > 100 ||
+        ms < BRAKE_TEST_MS_MIN || ms > BRAKE_TEST_MS_MAX) {
+        webPortal.sendResponse(false, "Brake test out of range (duty -100-100 %, 100-4000 ms)");
+        return;
+    }
+    beginBrakeTest(brakeTestDutyToDrive((int32_t)dutyPct), (uint32_t)ms);
+    webPortal.sendResponse(true, "Brake test " + String(dutyPct) + " % for " + String((long)ms) + " ms");
+}
+
+void VehicleController::beginBrakeTest(int16_t drive, uint32_t ms) {
+    // A new test replaces a running one (no estimate reset in between: it drives again at once).
+    brakeTestActive_ = false;
+    brakeTestDrive_ = drive;
+    brakeTestMs_ = ms;
+    brakeTestStartMs_ = millis();
+    brakeTestActive_ = true;
+    brakeIsMoving_ = false;
+    brakeSensorTriggerTime_ = 0;
+    brakeRetractRunning_ = false;
+    brakeRetractBounded_ = false;
+    // Recorded automatically: arm now, the recording starts on the first loop with the drive on.
+    brakeSense_.recArm(brakeTravelMs_, brakeHoldPwm_);
+    brake_.setSpeed(brakeTestDrive_);
+    Debug::printfFeature(DebugFeature::BRAKE, "[BRAKE] Test stroke: drive %d for %lu ms\n",
+                         (int)brakeTestDrive_, (unsigned long)ms);
+}
+
+void VehicleController::startBrakeTestUsb(int32_t dutyPct, uint32_t ms) {
+    beginBrakeTest(brakeTestDutyToDrive(dutyPct), ms);
+}
+
+void VehicleController::setBrakeTargetUsb(float pct) {
+    endBrakeTest("set_brake");   // like the web set_brake
+    applyBrake(pct);
 }
 
 void VehicleController::updateShiftIdleHold() {

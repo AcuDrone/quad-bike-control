@@ -13,8 +13,10 @@
 #include "MavlinkInterface.h"
 #include "RelayController.h"
 #include "BoardInputs.h"
+#include "BrakeCurrentSense.h"
 #include "SpeedSensor.h"
 #include "SteerDiag.h"
+#include "BrakeDiag.h"
 #include "EventJournal.h"
 #include "I2cBusRecovery.h"
 #include "nvs_flash.h"
@@ -48,7 +50,8 @@ MavlinkInterface mavlinkInterface;
 
 // ── I2C TOPOLOGY (scan-verified; overrides the schematic's port names) ───────
 //   I2C2 (Wire1, GPIO48/47) : on-board PCA9557s — opto inputs U10 @0x1A,
-//                             CD4051 mux U2 @0x1C — + ONE relay board on X15:
+//                             CD4051 current-sense mux control U2 @0x1C (driven since
+//                             1.6.10, BrakeCurrentSense) — + ONE relay board on X15:
 //                             PCA9557 relay board @0x1F, XL9535-K8V5 @0x20..0x27 or
 //                             Relay_v2 TCA9554 @0x20..0x27 (as built 0x27)
 //   I2C1 (Wire,  GPIO1/2)   : external header X14 only — no device fitted, NOT started
@@ -65,6 +68,10 @@ MavlinkInterface mavlinkInterface;
 // Opto-isolated board inputs (gear switches In1-In4, brake endstop In5) on I2C2
 BoardInputs boardInputs(Wire1);
 
+// Brake actuator motor current: CD4051 mux control U2 @0x1C on I2C2 + ADC on GPIO3
+// (change add-brake-current-contact-control, stage 1: measured, displayed and recorded only)
+BrakeCurrentSense brakeCurrentSense(Wire1);
+
 // Relay Controller for ignition, starter, lights and wheel lock — I2C2 via X15,
 // PCA9557 relay board @0x1F, XL9535 or TCA9554 (Relay_v2) relay board @0x20..0x27
 // (detected in begin())
@@ -75,7 +82,8 @@ SpeedSensor speedSensor;
 
 // Vehicle Controller (coordinates all actuators and input sources)
 VehicleController vehicleController(steeringActuator, throttle, transmissionActuator, brakeActuator,
-                                     mavlinkInterface, relayController, boardInputs, speedSensor);
+                                     mavlinkInterface, relayController, boardInputs, speedSensor,
+                                     brakeCurrentSense);
 
 // Web Portal for telemetry and manual control
 WebPortal webPortal;
@@ -85,6 +93,8 @@ TelemetryManager telemetryManager(vehicleController, webPortal, mavlinkInterface
 
 // Steering diagnostics console on the USB-CDC Serial (tools/steer_diag.py). Never UART0/UART2.
 SteerDiag steerDiag(steeringActuator, steeringVesc, speedSensor);
+// USB brake bench console (tools/brake_diag.py): `brake …` lines from the same reader.
+BrakeDiag brakeDiag(vehicleController, brakeCurrentSense, speedSensor);
 
 // ============================================================================
 // BRING-UP HELPERS
@@ -238,6 +248,18 @@ void setup() {
                         : (snap.brakeReleased ? "Released (endstop reached)" : "Not released"));
     }
 
+    // Brake motor current sense: U2 output 0x04 (mux off) then config 0x00, both read back; ADC
+    // on GPIO3 at 11 dB. A failure only loses the current reading — the brake works without it.
+    {
+        const bool isOk = brakeCurrentSense.begin();
+        char line[128];
+        snprintf(line, sizeof(line), isOk
+                 ? "[INIT] Brake current sense: U2 @0x%02X configured, GPIO%d sampled every %d ms"
+                 : "[INIT] ERROR: brake current mux U2 @0x%02X not configured (GPIO%d, %d ms) - current unavailable, retrying",
+                 PCA9557_ADDR_IS_MUX, (int)PIN_ADC_IS_MUX, BRAKE_IS_SAMPLE_MS);
+        Debug::println(line);
+    }
+
     // Initialize throttle servo (loads calibration from NVS, moves to calibrated idle)
     if (!throttle.begin(PIN_THROTTLE_PWM, LEDC_CH_THROTTLE)) {
         Debug::printlnFeature(DebugFeature::SERVO, "ERROR: Throttle servo failed");
@@ -319,7 +341,9 @@ void setup() {
     }
 
     Debug::println("\n✓ Ready");
+    steerDiag.setBrakeConsole(&brakeDiag);
     Serial.printf("I,steer_diag,ready,fw=%s\n", FIRMWARE_VERSION);   // banner for tools/steer_diag.py (may be lost before the host enumerates)
+    Serial.printf("I,brake_diag,ready,fw=%s\n", FIRMWARE_VERSION);   // banner for tools/brake_diag.py (same caveat)
 }
 
 // ============================================================================
@@ -388,6 +412,8 @@ void loop() {
     // USB steering diagnostics: command lines, experiment step + safety checks. After
     // vehicleController.update() so it sees this iteration's LWS frame and VESC telemetry.
     steerDiag.update();
+    // USB brake bench console: stream, paced trace dump, test-stroke end report, speed abort.
+    brakeDiag.update();
     loopTimer.mark(PH_DIAG);
 
     // Capability bit6 (headlight washer) follows the persisted fitted switch: a toggle reaches the

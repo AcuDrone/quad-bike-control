@@ -88,6 +88,16 @@ public:
 
     static uint32_t bootNumber();
 
+    /** @brief What begin() found at this boot (USB console `brake boot`, read-only) */
+    struct BootInfo {
+        const char* reset;         // esp_reset_reason() of this boot as the `# boot=` header names it
+        bool replay;               // the previous boot's RTC ring was valid and kept (not power-on)
+        uint32_t replayLines;      // lines replayed from it
+        uint32_t replayLost;       // lines of it lost (overwritten / corrupt)
+        uint32_t replayFromBoot;   // boot number that wrote the ring (0 = no replay)
+    };
+    static BootInfo bootInfo();
+
     /**
      * @brief A read stream over the journal (`.1`, active file, RAM lines), for the HTTP handlers.
      * Rotation and clear are postponed while any stream is open. With flash writes off the file
