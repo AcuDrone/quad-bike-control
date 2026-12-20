@@ -1114,7 +1114,8 @@ vehicle layer logs `[SPEED] Speed limit: … m/s (… km/h) from SPEED_MAX` on e
 ### Speed governor
 
 Since firmware **1.5.35** the ESP32 can also act as a **speed governor** (web switch in Calibration →
-"Speed governor", **default OFF**, persisted per vehicle). With the switch OFF everything above is
+"Speed governor", **default OFF** on the buggy, **ON** on the quad bike since 1.6.11, persisted per
+vehicle). With the switch OFF everything above is
 unchanged, bit for bit. With it ON and an effective limit `L` (the limiter's: the usable `SPEED_MAX`;
 on the buggy also the gear ceiling):
 

@@ -283,7 +283,8 @@ gear ceiling L 45 / H 75 / R 20 km/h) the throttle input — RC channel 2 above 
 throttle slider in Tests → Manual control — is a **speed setpoint**: ≤ 5 % = stop (idle at once),
 then from ≈ 5 km/h (at most half the limit) up to the limit at 100 %. A closed loop on the wheel
 speed sets the throttle; the ceiling limiter stands down meanwhile. With the switch **OFF**
-(default), or ON without a limit, the throttle path is exactly as before.
+(the buggy's default; the quad bike's default is ON since 1.6.11), or ON without a limit, the
+throttle path is exactly as before.
 
 - **It never brakes.** Downhill it closes to idle; the governor row then shows the badge
   **"Регулятор на холостому, швидкість вища за задану — гальмуйте" / "Governor at idle, speed above
@@ -308,14 +309,14 @@ Settings (NVS `"speed"`, per vehicle, saved first and applied after a successful
 compiled default applies **only until a value is saved** — a stored value is never replaced, also
 not by a later firmware with other defaults):
 
-| Setting | Command | NVS key / telemetry | Range | Default, buggy (`aztec`) | Default, quad bike (`master`, `old-board`) |
+| Setting | Command | NVS key / telemetry | Range | Default, buggy (`aztec`) | Default, quad bike (`master`) |
 |---|---|---|---|---|---|
-| governor on/off | `set_gov_enabled` (bool) | `gov_en` | — | off | off |
-| Kp, % per m/s | `set_gov_kp` | `gov_kp` | 0.2–10 (step 0.1) | 1.0 | 3.0 |
-| Ki, %/s per m/s | `set_gov_ki` | `gov_ki` | 0–5 (step 0.1) | 0.35 | 1.0 |
-| setpoint acceleration, m/s² | `set_gov_acc` | `gov_acc` | 0.3–3.0 (step 0.1) | 1.0 | 1.0 |
-| setpoint deceleration, m/s² | `set_gov_dec` | `gov_dec` | 0.5–5.0 (step 0.1) | 2.5 | 2.5 |
-| start throttle limit ("Стартовий газ, макс."), % | `set_gov_launch` | `gov_launch` | 1–40 (step 0.5) | 4 | 10 |
+| governor on/off | `set_gov_enabled` (bool) | `gov_en` | — | off | **on** (since 1.6.11) |
+| Kp, % per m/s | `set_gov_kp` | `gov_kp` | 0.2–10 (step 0.1) | 1.0 | 7.0 |
+| Ki, %/s per m/s | `set_gov_ki` | `gov_ki` | 0–5 (step 0.1) | 0.35 | 2.0 |
+| setpoint acceleration, m/s² | `set_gov_acc` | `gov_acc` | 0.3–3.0 (step 0.1) | 1.0 | 3.0 |
+| setpoint deceleration, m/s² | `set_gov_dec` | `gov_dec` | 0.5–5.0 (step 0.1) | 2.5 | 0.5 |
+| start throttle limit ("Стартовий газ, макс."), % | `set_gov_launch` | `gov_launch` | 1–40 (step 0.5) | 4 | 40 |
 
 Each setting is a slider: the label with the value in use on the right, then "−", the slider and
 "+", with the range ends written under the slider. Releasing the slider sends ONE command (nothing
@@ -333,9 +334,9 @@ limit). Accepted from any input source. Telemetry: `gov_en`, `gov_state` (`off` 
 `bypass` / `nospeed` / `active`), `gov_sp` (setpoint, km/h, 0 unless active), `gov_out` (%, 0 unless
 active), `gov_sat` and the five settings.
 
-**Field tuning** (web page only; start from this vehicle's defaults — buggy Kp 1.0 / Ki 0.35 / start
-4 %, quad bike Kp 3.0 / Ki 1.0 / start 10 %, acc 1.0 / dec 2.5 on both; check on the card that these
-are the values in use). Tune at the **10 km/h** limit first, then only check 20 and 30 km/h; one
+**Field tuning** (web page only; start from this vehicle's defaults — buggy Kp 1.0 / Ki 0.35 / acc
+1.0 / dec 2.5 / start 4 %, quad bike Kp 7.0 / Ki 2.0 / acc 3.0 / dec 0.5 / start 40 % (field-tuned on
+the quad, 1.6.11); check on the card that these are the values in use). Tune at the **10 km/h** limit first, then only check 20 and 30 km/h; one
 value at a time, at most five runs per value:
 1. *Preparation (governor OFF)*: flat ground, speed sensor calibrated; on the buggy use L. Note the
    throttle % at which the vehicle creeps, the steady throttle at 10 / 20 / 30 km/h, the response to

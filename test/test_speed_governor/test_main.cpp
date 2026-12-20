@@ -13,11 +13,16 @@
 #include "SpeedGovernorLaw.h"
 
 // ── Both vehicles' default sets, as literals ──────────────────────────────────
-// MUST match GOV_*_DEFAULT in aztec's (buggy) and master's (quad bike) include/Constants.h.
-// The suite runs on every branch, so both vehicles' plant tests run everywhere (design D12).
+// kBuggy and kQuad MUST match GOV_*_DEFAULT in aztec's (buggy) and master's (quad bike)
+// include/Constants.h. The suite runs on every branch, so both vehicles' plant tests run
+// everywhere (design D12).
 struct GovSet { float kp, ki, acc, dec, start; };
 static const GovSet kBuggy = {1.0f, 0.35f, 1.0f, 2.5f, 4.0f};    // aztec
-static const GovSet kQuad  = {3.0f, 1.0f, 1.0f, 2.5f, 10.0f};    // master, old-board
+static const GovSet kQuad  = {7.0f, 2.0f, 3.0f, 0.5f, 40.0f};    // master since 1.6.11 (field-tuned)
+// The quad's design set (add-speed-governor D13, its default up to 1.6.10). The law and plant tests
+// below are written around it; it is no longer the firmware default (change
+// update-quad-speed-governor-defaults).
+static const GovSet kQuadDesign = {3.0f, 1.0f, 1.0f, 2.5f, 10.0f};
 
 // Fixed constants mirrored from Constants.h (GOV_STICK_DEADBAND_PCT, GOV_MIN_SETPOINT_MS,
 // GOV_STANDSTILL_MS) and the per-vehicle limiter throttle rate default (thr_slew 80 %/s).
@@ -42,7 +47,7 @@ void tearDown() {}
 
 // ── Target mapping ────────────────────────────────────────────────────────────
 static void test_target_mapping() {
-    const SpeedGovernorParams p = params(kQuad);
+    const SpeedGovernorParams p = params(kQuadDesign);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, govTargetMs(0.0f, L10, p));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, govTargetMs(5.0f, L10, p));
     // 6 % → just above vMin = 1.4 m/s
@@ -58,7 +63,7 @@ static void test_target_mapping() {
 
 // ── Setpoint ramp ─────────────────────────────────────────────────────────────
 static void test_ramp_up_down() {
-    SpeedGovernorParams p = params(kQuad);
+    SpeedGovernorParams p = params(kQuadDesign);
     p.kpPctPerMs = 0.2f; p.kiPctSPerMs = 0.0f;
     SpeedGovernorState s;
     govPrime(s, 0.0f, 2.0f, p.startCapPct);
@@ -77,7 +82,7 @@ static void test_ramp_up_down() {
 
 // ── Bumpless prime ────────────────────────────────────────────────────────────
 static void test_prime_bumpless() {
-    const SpeedGovernorParams p = params(kQuad);
+    const SpeedGovernorParams p = params(kQuadDesign);
     SpeedGovernorState s;
     govPrime(s, 5.0f, 4.0f, p.startCapPct);
     TEST_ASSERT_TRUE(s.primed);
@@ -90,7 +95,7 @@ static void test_prime_bumpless() {
 
 // ── Stop ──────────────────────────────────────────────────────────────────────
 static void test_stop_immediate() {
-    const SpeedGovernorParams p = params(kQuad);
+    const SpeedGovernorParams p = params(kQuadDesign);
     SpeedGovernorState s;
     govPrime(s, 40.0f, 2.0f, p.startCapPct);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, govStep(s, p, 3.0f, false, 2.0f, L10, 0.04f));
@@ -131,12 +136,12 @@ static void quantumCheck(const GovSet& g, float maxDelta) {
 }
 static void test_quantum_step() {
     quantumCheck(kBuggy, 0.15f);
-    quantumCheck(kQuad, 0.45f);
+    quantumCheck(kQuadDesign, 0.45f);
 }
 
 // ── Anti-windup ───────────────────────────────────────────────────────────────
 static void test_antiwindup_high() {
-    const SpeedGovernorParams p = params(kQuad, 1000.0f);
+    const SpeedGovernorParams p = params(kQuadDesign, 1000.0f);
     SpeedGovernorState s;
     govPrime(s, 0.0f, 1.0f, p.startCapPct);
     s.integPct = 95.0f; s.spMs = 20.0f;
@@ -150,7 +155,7 @@ static void test_antiwindup_high() {
 }
 
 static void test_antiwindup_low() {
-    const SpeedGovernorParams p = params(kQuad, 1000.0f);
+    const SpeedGovernorParams p = params(kQuadDesign, 1000.0f);
     SpeedGovernorState s;
     govPrime(s, 0.0f, L10, p.startCapPct);
     s.spMs = L10;
@@ -182,7 +187,7 @@ static void startCapCheck(const GovSet& g) {
 }
 static void test_start_cap_standstill() {
     startCapCheck(kBuggy);
-    startCapCheck(kQuad);
+    startCapCheck(kQuadDesign);
 }
 
 static void primeCappedCheck(const GovSet& g) {
@@ -202,11 +207,11 @@ static void primeCappedCheck(const GovSet& g) {
 }
 static void test_prime_capped() {
     primeCappedCheck(kBuggy);
-    primeCappedCheck(kQuad);
+    primeCappedCheck(kQuadDesign);
 }
 
 static void test_output_slew() {
-    SpeedGovernorParams p = params(kQuad);
+    SpeedGovernorParams p = params(kQuadDesign);
     SpeedGovernorState s;
     govPrime(s, 10.0f, 1.0f, p.startCapPct);
     s.spMs = L10;
@@ -219,7 +224,7 @@ static void test_output_slew() {
 }
 
 static void test_dt_cap() {
-    const SpeedGovernorParams p = params(kQuad);
+    const SpeedGovernorParams p = params(kQuadDesign);
     SpeedGovernorState a, b;
     govPrime(a, 0.0f, 2.0f, p.startCapPct);
     b = a;
@@ -322,7 +327,7 @@ static void defaultsAt10(const GovSet& g, float pWant) {
 }
 static void test_defaults_at_10() {
     defaultsAt10(kBuggy, 2.78f);
-    defaultsAt10(kQuad, 8.33f);
+    defaultsAt10(kQuad, 19.44f);
 }
 
 // ══ Closed-loop plant (test only, design D13; mirrors scratchpad/twin_sim.py) ══════════════
@@ -353,7 +358,7 @@ static float interp(const Plant& pl, float u) {
 
 struct SimCfg {
     float limitKmh = 10.0f;
-    GovSet set = kQuad;
+    GovSet set = kQuadDesign;
     Plant plant = QUAD_DESIGN;
     float tau = 3.0f;
     float theta = 0.6f;
@@ -478,22 +483,35 @@ static void test_cl_buggy_design_30() { designCheck(kBuggy, BUGGY_DESIGN, 30, 3,
 static void test_cl_buggy_sharp_10() { designCheck(kBuggy, BUGGY_SHARP, 10, 3, 1.0f, -1, false, "buggy/buggy sharp"); }
 static void test_cl_buggy_sharp_30() { designCheck(kBuggy, BUGGY_SHARP, 30, 3, 1.0f, -1, false, "buggy/buggy sharp"); }
 static void test_cl_buggy_sharp_fast_10() { designCheck(kBuggy, BUGGY_SHARP, 10, 1.5f, 1.5f, -1, false, "buggy/buggy sharp tau1.5"); }
-static void test_cl_quad_design_10() { designCheck(kQuad, QUAD_DESIGN, 10, 3, 1.0f, 1.5f, true, "quad/quad design"); }
-static void test_cl_quad_design_20() { designCheck(kQuad, QUAD_DESIGN, 20, 3, 1.0f, 1.5f, true, "quad/quad design"); }
-static void test_cl_quad_design_30() { designCheck(kQuad, QUAD_DESIGN, 30, 3, 1.0f, 1.5f, true, "quad/quad design"); }
+static void test_cl_quad_design_10() { designCheck(kQuadDesign, QUAD_DESIGN, 10, 3, 1.0f, 1.5f, true, "quad/quad design"); }
+static void test_cl_quad_design_20() { designCheck(kQuadDesign, QUAD_DESIGN, 20, 3, 1.0f, 1.5f, true, "quad/quad design"); }
+static void test_cl_quad_design_30() { designCheck(kQuadDesign, QUAD_DESIGN, 30, 3, 1.0f, 1.5f, true, "quad/quad design"); }
 
 static void test_cl_quad_steep_fast_10() {
-    SimCfg c; c.set = kQuad; c.plant = QUAD_STEEP; c.tau = 1.5f;
+    SimCfg c; c.set = kQuadDesign; c.plant = QUAD_STEEP; c.tau = 1.5f;
     const Summary m = run(c, "quad/quad steep tau1.5");
     TEST_ASSERT_TRUE(m.peak <= 11.0f);
     TEST_ASSERT_TRUE(m.rip <= 1.0f);
 }
 
 static void test_cl_quad_soft_10() {
-    SimCfg c; c.set = kQuad; c.plant = QUAD_SOFT;
+    SimCfg c; c.set = kQuadDesign; c.plant = QUAD_SOFT;
     const Summary m = run(c, "quad/quad soft");
     TEST_ASSERT_TRUE(fabsf(m.mean - 10.0f) <= 0.3f);
     TEST_ASSERT_TRUE(m.t90 >= 0.0f && m.t90 <= 20.0f);
+}
+
+// The field-tuned quad defaults (1.6.11) on the design plant: settle on the limit without hunting.
+// Peak and take-over limits of the design set are not asserted here — the owner tuned on the
+// vehicle, and the design plant is only a model.
+static void test_cl_quad_field_defaults() {
+    const float limits[] = {10.0f, 20.0f, 30.0f};
+    for (float L : limits) {
+        SimCfg c; c.set = kQuad; c.plant = QUAD_DESIGN; c.limitKmh = L;
+        const Summary m = run(c, "quad field set/quad design");
+        TEST_ASSERT_TRUE(fabsf(m.mean - L) <= 0.3f);
+        TEST_ASSERT_TRUE(m.rip <= 1.0f);
+    }
 }
 
 static void test_cl_dead_time_0_9() {
@@ -502,7 +520,7 @@ static void test_cl_dead_time_0_9() {
     Summary m = run(c, "buggy/buggy design theta0.9");
     TEST_ASSERT_TRUE(m.peak <= 11.0f);
     TEST_ASSERT_TRUE(m.rip <= 1.0f);
-    c.set = kQuad; c.plant = QUAD_DESIGN;
+    c.set = kQuadDesign; c.plant = QUAD_DESIGN;
     m = run(c, "quad/quad design theta0.9");
     TEST_ASSERT_TRUE(m.peak <= 11.0f);
     TEST_ASSERT_TRUE(m.rip <= 1.0f);
@@ -543,7 +561,7 @@ static void takeoverCheck(const GovSet& g, const Plant& pl, float peakMax, const
 }
 static void test_cl_takeover_high_throttle() {
     takeoverCheck(kBuggy, BUGGY_DESIGN, 25.0f, "take-over 100 % buggy/buggy design");
-    takeoverCheck(kQuad, QUAD_DESIGN, 20.0f, "take-over 100 % quad/quad design");
+    takeoverCheck(kQuadDesign, QUAD_DESIGN, 20.0f, "take-over 100 % quad/quad design");
 }
 
 static void slopeCheck(const GovSet& g, const Plant& pl, float load, bool moves, const char* name) {
@@ -563,8 +581,8 @@ static void slopeCheck(const GovSet& g, const Plant& pl, float load, bool moves,
 static void test_cl_slope_start_cap() {
     slopeCheck(kBuggy, BUGGY_DESIGN, 2.0f, true, "slope buggy/buggy design");
     slopeCheck(kBuggy, BUGGY_DESIGN, 3.0f, false, "slope buggy/buggy design");
-    slopeCheck(kQuad, QUAD_DESIGN, 6.0f, true, "slope quad/quad design");
-    slopeCheck(kQuad, QUAD_DESIGN, 9.0f, false, "slope quad/quad design");
+    slopeCheck(kQuadDesign, QUAD_DESIGN, 6.0f, true, "slope quad/quad design");
+    slopeCheck(kQuadDesign, QUAD_DESIGN, 9.0f, false, "slope quad/quad design");
 }
 
 static void stepDownCheck(const GovSet& g, const Plant& pl, const char* name) {
@@ -580,7 +598,7 @@ static void stepDownCheck(const GovSet& g, const Plant& pl, const char* name) {
 }
 static void test_cl_step_down() {
     stepDownCheck(kBuggy, BUGGY_DESIGN, "buggy/buggy design");
-    stepDownCheck(kQuad, QUAD_DESIGN, "quad/quad design");
+    stepDownCheck(kQuadDesign, QUAD_DESIGN, "quad/quad design");
 }
 
 int main(int, char**) {
@@ -614,6 +632,7 @@ int main(int, char**) {
     RUN_TEST(test_cl_quad_design_30);
     RUN_TEST(test_cl_quad_steep_fast_10);
     RUN_TEST(test_cl_quad_soft_10);
+    RUN_TEST(test_cl_quad_field_defaults);
     RUN_TEST(test_cl_dead_time_0_9);
     RUN_TEST(test_cl_quad_defaults_on_sharp_buggy);
     RUN_TEST(test_cl_buggy_defaults_on_quad);

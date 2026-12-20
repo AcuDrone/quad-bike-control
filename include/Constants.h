@@ -943,7 +943,8 @@ static_assert(STEER_PWM_MIN_DUTY >= STEER_PWM_TRACK_MIN_DUTY, "break-away floor 
 #define SPEED_LIMIT_LOG_MIN_MS         1000   // ms hold-off between "speed limit" logs
 #define SPEED_LIMIT_LOG_EPSILON_MS     0.015f // m/s (≈0.05 km/h) - smaller ceiling moves are not worth a log
 
-// Speed governor (change add-speed-governor, opt-in, default OFF). With the switch ON and an
+// Speed governor (change add-speed-governor; switch default ON on the quad bike since 1.6.11, change
+// update-quad-speed-governor-defaults — OFF on the buggy). With the switch ON and an
 // effective speed limit L (the limiter's: SPEED_MAX here) the throttle input — RC channel 2 above
 // centre or the web throttle — is a SPEED SETPOINT: stick 5..100 % → vMin..L (stick ≤ 5 % = stop,
 // idle at once). A PI loop on the wheel-speed error computes the throttle; pure law in
@@ -956,25 +957,27 @@ static_assert(STEER_PWM_MIN_DUTY >= STEER_PWM_TRACK_MIN_DUTY, "break-away floor 
 //  a web banner and a GCS STATUSTEXT warning only. Accepted by the owner (decision 4, A10 variant A).
 // Defaults (design D13): the quad bike's plant is assumed K ≈ 0.46 m/s per % at 10 km/h (≤ ≈ 0.7
 // from "today's limiter almost worked"), θ ≈ 0.6 s dead time, τ ≈ 3 s → ultimate gain Ku ≈ 18 %
-// per m/s; Kp 3.0 / Ki 1.0 keep a gain margin ≈ 5.7 on that plant and ≥ 2.0 in the worst corner.
+// per m/s; Kp 3.0 / Ki 1.0 kept a gain margin ≈ 5.7 on that plant and ≥ 2.0 in the worst corner.
+// Since 1.6.11 the quad's defaults are the owner's field-tuned values on the vehicle (change
+// update-quad-speed-governor-defaults): Kp 7.0, Ki 2.0, acc 3.0, dec 0.5, start 40 %.
 // The same values at every limit (no scheduling, D14). The buggy's values and why they are lower
 // live on the aztec branch. A default applies only while its NVS key is absent; a stored value is
 // never replaced.
-#define GOV_DEFAULTS_VEHICLE         1      // the GOV_*_DEFAULT values below are the quad bike's; aztec overrides Kp / Ki / launch and sets 2
-#define GOV_ENABLED_DEFAULT          false  // absent key → governor off (today's throttle path)
-#define GOV_KP_DEFAULT               3.0f   // % per m/s (quad bike)
+#define GOV_DEFAULTS_VEHICLE         1      // the GOV_*_DEFAULT values below are the quad bike's; aztec overrides enabled / Kp / Ki / acc / dec / launch and sets 2
+#define GOV_ENABLED_DEFAULT          true   // absent key → governor ON (quad bike since 1.6.11; buggy keeps false)
+#define GOV_KP_DEFAULT               7.0f   // % per m/s (quad bike, field-tuned 1.6.11)
 #define GOV_KP_MIN                   0.2f
 #define GOV_KP_MAX                   10.0f
-#define GOV_KI_DEFAULT               1.0f   // %/s per m/s (quad bike; τI = Kp / Ki = 3 s)
+#define GOV_KI_DEFAULT               2.0f   // %/s per m/s (quad bike, field-tuned 1.6.11; τI = Kp / Ki = 3.5 s)
 #define GOV_KI_MIN                   0.0f
 #define GOV_KI_MAX                   5.0f
-#define GOV_ACC_DEFAULT_MS2          1.0f   // m/s² setpoint acceleration (3.6 km/h per s), both vehicles
+#define GOV_ACC_DEFAULT_MS2          3.0f   // m/s² setpoint acceleration (10.8 km/h per s, quad bike, = MAX)
 #define GOV_ACC_MIN_MS2              0.3f
 #define GOV_ACC_MAX_MS2              3.0f
-#define GOV_DEC_DEFAULT_MS2          2.5f   // m/s² setpoint deceleration (9 km/h per s), both vehicles
+#define GOV_DEC_DEFAULT_MS2          0.5f   // m/s² setpoint deceleration (1.8 km/h per s, quad bike, = MIN)
 #define GOV_DEC_MIN_MS2              0.5f
 #define GOV_DEC_MAX_MS2              5.0f
-#define GOV_LAUNCH_DEFAULT_PCT       10.0f  // % start throttle limit (quad bike): uMax while the wheels do not turn,
+#define GOV_LAUNCH_DEFAULT_PCT       40.0f  // % start throttle limit (quad bike, = MAX): uMax while the wheels do not turn,
                                             // and the cap on the integrator inherited at a take-over
 #define GOV_LAUNCH_MIN_PCT           1.0f
 #define GOV_LAUNCH_MAX_PCT           40.0f
@@ -1213,7 +1216,7 @@ enum class InputSource {
 // Firmware version string (semantic versioning: MAJOR.MINOR.PATCH)
 // Update this constant when releasing new firmware versions, and add a matching
 // entry to include/Changelog.h — the web UI shows both.
-#define FIRMWARE_VERSION "1.6.10"
+#define FIRMWARE_VERSION "1.6.11"
 
 // Hardware this build targets. One value per hardware branch ("Control_v0" on
 // master, "DevKitC-1" on old-board). Reported next to the version in telemetry
