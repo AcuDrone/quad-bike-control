@@ -1216,7 +1216,8 @@ names the source, and the console shows "· gear L" after the limit when a gear 
 ### Speed governor
 
 Since firmware **1.5.35** the ESP32 can also act as a **speed governor** (web switch in Calibration →
-"Speed governor", **default OFF**, persisted per vehicle). With the switch OFF everything above is
+"Speed governor", **default ON** on the buggy since 1.6.11, persisted per vehicle; a saved
+state is kept). With the switch OFF everything above is
 unchanged, bit for bit. With it ON and an effective limit `L` (the limiter's: the usable `SPEED_MAX`;
 on the buggy also the gear ceiling):
 

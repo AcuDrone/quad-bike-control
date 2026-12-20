@@ -300,8 +300,9 @@ the switch **ON** and an effective speed limit (`SPEED_MAX` from the autopilot; 
 gear ceiling L 45 / H 75 / R 20 km/h) the throttle input — RC channel 2 above centre or the web
 throttle slider in Tests → Manual control — is a **speed setpoint**: ≤ 5 % = stop (idle at once),
 then from ≈ 5 km/h (at most half the limit) up to the limit at 100 %. A closed loop on the wheel
-speed sets the throttle; the ceiling limiter stands down meanwhile. With the switch **OFF**
-(default), or ON without a limit, the throttle path is exactly as before.
+speed sets the throttle; the ceiling limiter stands down meanwhile. The switch is **ON by
+default** on the buggy since 1.6.11 (where it was never pressed; a saved state is kept). With the
+switch **OFF**, or ON without a limit, the throttle path is exactly as before.
 
 - **Low-speed direct zone (since 1.6.8).** Below the take-over speed **"Регулятор вмикається від" /
   "Governor takes over from"** (`gov_dz_eng`, default 1.8 m/s ≈ 6.5 km/h) the stick is a **direct
@@ -366,7 +367,7 @@ not by a later firmware with other defaults):
 
 | Setting | Command | NVS key / telemetry | Range | Default, buggy (`aztec`) | Default, quad bike (`master`, `old-board`) |
 |---|---|---|---|---|---|
-| governor on/off | `set_gov_enabled` (bool) | `gov_en` | — | off | off |
+| governor on/off | `set_gov_enabled` (bool) | `gov_en` | — | **on** (since 1.6.11) | off |
 | Kp, % per m/s | `set_gov_kp` | `gov_kp` | 0.2–10 (step 0.1) | 7.0 | 3.0 |
 | Ki, %/s per m/s | `set_gov_ki` | `gov_ki` | 0–5 (step 0.1) | 2.0 | 1.0 |
 | setpoint acceleration, m/s² | `set_gov_acc` | `gov_acc` | 0.3–3.0 (step 0.1) | 3.0 | 1.0 |

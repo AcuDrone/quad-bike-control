@@ -1057,7 +1057,9 @@ static_assert(STEER_PWM_MIN_DUTY >= STEER_PWM_TRACK_MIN_DUTY, "break-away floor 
 #define SPEED_LIMIT_LOG_MIN_MS         1000   // ms hold-off between "speed limit" logs
 #define SPEED_LIMIT_LOG_EPSILON_MS     0.015f // m/s (≈0.05 km/h) - smaller ceiling moves are not worth a log
 
-// Speed governor (change add-speed-governor, opt-in, default OFF). With the switch ON and an
+// Speed governor (change add-speed-governor; switch default ON on both vehicles since 1.6.11 —
+// buggy: change enable-aztec-speed-governor-by-default, quad bike: update-quad-speed-governor-defaults
+// on master). With the switch ON and an
 // effective speed limit L (the limiter's: SPEED_MAX here) the throttle input — RC channel 2 above
 // centre or the web throttle — is a SPEED SETPOINT: stick 5..100 % → vMin..L (stick ≤ 5 % = stop,
 // idle at once). A PI loop on the wheel-speed error computes the throttle; pure law in
@@ -1081,8 +1083,12 @@ static_assert(STEER_PWM_MIN_DUTY >= STEER_PWM_TRACK_MIN_DUTY, "break-away floor 
 // take-over limit sit on a range end (valid: the ranges are inclusive). Re-tuning is a follow-up.
 // The same values at every limit (no scheduling, D14). A default applies only while its NVS key is
 // absent or invalid; a stored value is never replaced.
+// Vehicle defaults: since 1.6.11 the switch is ON by default on BOTH vehicles (owner 2026-12-20),
+// but each vehicle keeps its OWN gains (Kp / Ki / acc / dec / take-over limit). A master → aztec
+// merge (forced through this block by the D12 guard below) must keep the buggy's gains here and
+// take only what the two vehicles share — never the quad bike's numbers.
 #define GOV_DEFAULTS_VEHICLE         2      // aztec (was 1 on the quad): the GOV_*_DEFAULT values below are the buggy's
-#define GOV_ENABLED_DEFAULT          false  // absent key → governor off (today's throttle path)
+#define GOV_ENABLED_DEFAULT          true   // absent key → governor ON (buggy since 1.6.11, as on the quad bike); a stored gov_en is kept
 #define GOV_KP_DEFAULT               7.0f   // aztec field tuning (quad: 3.0); % per m/s
 #define GOV_KP_MIN                   0.2f
 #define GOV_KP_MAX                   10.0f
@@ -1385,7 +1391,7 @@ enum class InputSource {
 // Firmware version string (semantic versioning: MAJOR.MINOR.PATCH)
 // Update this constant when releasing new firmware versions, and add a matching
 // entry to include/Changelog.h — the web UI shows both.
-#define FIRMWARE_VERSION "1.6.9"
+#define FIRMWARE_VERSION "1.6.11"
 
 // Hardware this build targets. One value per hardware branch ("Control_v0" on
 // master, "DevKitC-1" on old-board). Reported next to the version in telemetry
